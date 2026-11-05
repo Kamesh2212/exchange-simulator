@@ -35,6 +35,8 @@ surrounded by Spring Boot microservices for instruments, market data, orders and
 | portfolio-service | 8085 | Cash, positions, P&L |
 | market-data-service | 8087 | Prices from real trades (or a random walk with `MARKET_PRICE_SOURCE=mock`) |
 | market-simulator | 8090 | Simulated market participants trading over FIX |
+| **web** | **3000** | **The UI** — React app + Express gateway (accounts, live data over WebSocket) |
+| mongo | 27017 | UI accounts and chart candles |
 | postgres | 5433 on host | One database per service |
 | redis / kafka | 6379 / 9092 | Price cache / trade stream |
 
@@ -52,9 +54,12 @@ docker compose up -d --build
 # 3. check status (all should be "healthy" / "Up" after ~1 minute)
 docker compose ps
 
-# 4. end-to-end check: creates an instrument + 2 traders, crosses a buy and a sell,
-#    verifies both fill and portfolios update
-python scripts/smoke_test.py
+# 4. open the app, create an account (you get £100,000 of play money) and trade
+#    http://localhost:3000
+
+# 5. optional end-to-end checks
+python scripts/smoke_test.py       # exchange + order lifecycle (+ trading the live market)
+python scripts/web_smoke_test.py   # the web gateway: accounts, market data, trading, leaderboard
 ```
 
 On Windows run `./build.sh` from Git Bash, or run `mvn package -DskipTests` inside each
@@ -93,6 +98,42 @@ curl localhost:8084/api/orders/<order id>
 curl localhost:8085/api/portfolio/33333333-3333-3333-3333-333333333333
 curl localhost:8087/api/market/price/TSLA
 ```
+
+## The web app (MERN)
+
+`web/` is a React front end and an Express + Node gateway, with MongoDB for accounts and chart
+history. In Docker it is one container on http://localhost:3000.
+
+```
+browser ──HTTP──▶ Express gateway ──REST──▶ order / portfolio / instrument / market-data / simulator
+   ▲                │   │
+   └──WebSocket─────┘   ├── MongoDB: users (bcrypt passwords), closed price candles
+     book, trades,      └── Kafka: book.depth + trades.executed  ──▶ live book, tape, candles
+     candles
+```
+
+| Page | What's on it |
+|---|---|
+| **Trade** | live price header, candlestick chart (5s / 1m) with volume, order-book ladder (click a price to use it), trade tape, buy/sell ticket with a cost estimate and plain-English help, open orders with cancel, positions |
+| **Portfolio** | account value, total / realized / unrealized P&L, cash vs available vs reserved, positions, order history |
+| **Leaderboard** | you vs other players vs the 21 simulated traders, by profit |
+| **Market** | each stock's price, spread and volume, the hidden fair value "behind the scenes", news feed, and buttons to fire good or bad news |
+
+- **Accounts:** register with a username and password; you get a portfolio with
+  `STARTING_CASH` (£100,000). Sessions are a signed JWT in an httpOnly cookie; login and
+  registration are rate-limited. Trading endpoints always act on the signed-in user — the user
+  id comes from the session, never from the request.
+- **Live data:** the gateway consumes Kafka and pushes the order book, trades and forming
+  candles to the browser over one WebSocket (`/ws`), so nothing polls the exchange.
+
+### Developing the UI
+
+```bash
+cd web/server && npm install && npm run dev    # gateway on :3000 (expects the Docker stack)
+cd web/client && npm install && npm run dev    # Vite on :5173, proxies /api and /ws to :3000
+```
+
+Set `WEB_JWT_SECRET` in `.env` for anything beyond local use.
 
 ## The simulated market
 
@@ -162,6 +203,8 @@ cd ExchangeService && mvn test                                   # matching engi
 cd portfolio-service && mvn test -Dtest=PortfolioServiceImplTest  # reservations, settlement, P&L
 cd order-service && mvn test -Dtest=OrderSettlementServiceTest    # order lifecycle
 cd market-simulator && mvn test                                  # simulated traders and engine
+cd web/server && npm test                                        # gateway: candles, validation, live hub
+cd web/client && npm test                                        # UI: order-book maths, formatting
 python scripts/smoke_test.py                                     # end to end, needs the stack running
 ```
 
