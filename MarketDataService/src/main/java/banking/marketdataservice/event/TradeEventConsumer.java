@@ -16,7 +16,7 @@ public class TradeEventConsumer {
     @KafkaListener(topics = "trades.executed", groupId = "market-data-service")
     public void onTradeExecuted(banking.marketdataservice.kafka.TradeEvent event) {
         try {
-            marketDataService.onTradeExecuted(event.getInstrumentId(), event.getExecutionPrice());
+            marketDataService.onTradeExecuted(event.getInstrumentId(), event.getExecutionPrice(), event.getQuantity());
         } catch (Exception e) {
             log.error("Failed to process trade event for {}: {}", event.getInstrumentId(), e.getMessage());
         }

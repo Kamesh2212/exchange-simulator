@@ -19,5 +19,5 @@ public interface MarketDataService {
     List<PriceResponse> getCurrentPrices(List<String> symbols);
     Page<PriceHistoryResponse> getPriceHistory(String symbol, Pageable pageable);
     void refreshPrice(String symbol);
-    void onTradeExecuted(String symbol, BigDecimal executionPrice);
+    void onTradeExecuted(String symbol, BigDecimal executionPrice, BigDecimal quantity);
 }
