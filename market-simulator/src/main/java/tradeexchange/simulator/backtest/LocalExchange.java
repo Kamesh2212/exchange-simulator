@@ -1,0 +1,164 @@
+package tradeexchange.simulator.backtest;
+
+import tradeexchange.exchangeservice.domain.Enum.OrderSide;
+import tradeexchange.exchangeservice.domain.Enum.OrderType;
+import tradeexchange.exchangeservice.domain.Enum.TimeInForce;
+import tradeexchange.exchangeservice.domain.Order;
+import tradeexchange.exchangeservice.domain.SequenceNumberGenerator;
+import tradeexchange.exchangeservice.domain.Trade;
+import tradeexchange.exchangeservice.matching.MatchResult;
+import tradeexchange.exchangeservice.matching.MatchingEngine;
+import tradeexchange.exchangeservice.orderbook.OrderBook;
+import tradeexchange.exchangeservice.orderbook.OrderBookManager;
+import tradeexchange.exchangeservice.orderbook.PriceLevel;
+import tradeexchange.simulator.engine.EventInbox;
+import tradeexchange.simulator.engine.OrderGateway;
+import tradeexchange.simulator.engine.SimEvent;
+import tradeexchange.simulator.market.MarketView;
+import tradeexchange.simulator.market.Side;
+
+import java.math.BigDecimal;
+import java.util.*;
+import java.util.function.Consumer;
+
+/**
+ * An exchange that runs inside the backtest: the real matching engine (matching-core),
+ * driven synchronously, with no FIX, Kafka or threads.
+ *
+ * Implements the same {@link OrderGateway} the simulated traders use against the live
+ * exchange, so they run unchanged. Their fills, cancels and the public feed (book + trades)
+ * go to their {@link EventInbox} and are seen on the next tick, exactly as in the live system.
+ * Orders placed by the strategy are reported straight back to the strategy.
+ */
+public class LocalExchange implements OrderGateway {
+
+    public static final int DEPTH = 5;
+    public static final String STRATEGY_ACCOUNT = "strategy";
+
+    /** The public market for one symbol, as of the last change. */
+    public record Quote(List<MarketView.Level> bids, List<MarketView.Level> asks, double last) {
+        public double bestBid() { return bids.isEmpty() ? Double.NaN : bids.get(0).price(); }
+        public double bestAsk() { return asks.isEmpty() ? Double.NaN : asks.get(0).price(); }
+        public double mid() {
+            return bids.isEmpty() || asks.isEmpty() ? Double.NaN : (bestBid() + bestAsk()) / 2;
+        }
+        /** A price to value a position at: mid, else last trade. */
+        public double mark() {
+            double m = mid();
+            return Double.isNaN(m) ? last : m;
+        }
+    }
+
+    private final MatchingEngine engine = new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator());
+    private final EventInbox agentInbox;
+    private final Consumer<SimEvent> strategyEvents;
+    private final Set<String> strategyOrders = new HashSet<>();
+    private final Map<String, Quote> quotes = new HashMap<>();
+    private long tradeCount;
+
+    public LocalExchange(EventInbox agentInbox, Consumer<SimEvent> strategyEvents) {
+        this.agentInbox = agentInbox;
+        this.strategyEvents = strategyEvents;
+    }
+
+    @Override
+    public boolean isConnected() {
+        return true;
+    }
+
+    /** Orders whose account is {@link #STRATEGY_ACCOUNT} report back to the strategy. */
+    @Override
+    public boolean newOrder(String orderId, String account, String symbol, Side side, Kind kind,
+                            BigDecimal price, BigDecimal quantity) {
+        if (STRATEGY_ACCOUNT.equals(account)) strategyOrders.add(orderId);
+
+        Order order = new Order();
+        order.setOrderId(orderId);
+        order.setClientId(account);
+        order.setInstrumentId(symbol);
+        order.setSide(side == Side.BUY ? OrderSide.BUY : OrderSide.SELL);
+        order.setType(kind == Kind.MARKET ? OrderType.MARKET : OrderType.LIMIT);
+        order.setTimeInForce(kind == Kind.IOC ? TimeInForce.IOC : TimeInForce.GTC);
+        order.setPrice(kind == Kind.MARKET ? null : price);
+        order.setQuantity(quantity);
+        order.setRemainingQty(quantity);
+
+        MatchResult result = engine.process(order);
+
+        for (Trade t : result.getTrades()) {
+            double px = t.getExecutionPrice().doubleValue();
+            double qty = t.getQuantity().doubleValue();
+            report(t.getTaker(), qty, px);
+            report(t.getMaker(), qty, px);
+            int aggressor = t.getAggressorSide() == OrderSide.BUY ? 1 : -1;
+            agentInbox.post(new SimEvent.TradePrint(symbol, px, qty, aggressor));
+            strategyEvents.accept(new SimEvent.TradePrint(symbol, px, qty, aggressor));
+            tradeCount++;
+        }
+        switch (result.getFinalStatus()) {
+            case REJECTED -> done(orderId, true, result.getRejectReason());
+            case PARTIAL_FILL -> { if (result.isRemainderCancelled()) done(orderId, false, "remainder cancelled"); }
+            default -> { }
+        }
+        publishBook(symbol, result.hasTraded() ? result.getTrades().get(result.getTrades().size() - 1).getExecutionPrice().doubleValue() : Double.NaN);
+        return true;
+    }
+
+    @Override
+    public boolean cancel(String orderId, String symbol, Side side, BigDecimal quantity) {
+        if (engine.cancel(orderId, symbol).isPresent()) {
+            done(orderId, false, "cancelled");
+            publishBook(symbol, Double.NaN);
+        } else {
+            // already filled or gone: tell the owner it is no longer working
+            done(orderId, false, "not in book");
+        }
+        return true;
+    }
+
+    /** One side of a trade: this fill's quantity and price, plus what is left of the order. */
+    private void report(Trade.FillState f, double quantity, double price) {
+        route(f.orderId(), new SimEvent.Fill(f.orderId(), quantity, price, f.leavesQty().doubleValue()));
+    }
+
+    private void done(String orderId, boolean rejected, String reason) {
+        route(orderId, new SimEvent.OrderDone(orderId, rejected, reason));
+    }
+
+    private void route(String orderId, SimEvent event) {
+        if (strategyOrders.contains(orderId)) {
+            strategyEvents.accept(event);
+            if (event instanceof SimEvent.OrderDone
+                    || (event instanceof SimEvent.Fill f && f.leaves() <= 1e-9)) {
+                strategyOrders.remove(orderId);
+            }
+        } else {
+            agentInbox.post(event);
+        }
+    }
+
+    private void publishBook(String symbol, double lastTrade) {
+        OrderBook book = engine.getBook(symbol);
+        if (book == null) return;
+        List<MarketView.Level> bids = levels(book.topBids(DEPTH));
+        List<MarketView.Level> asks = levels(book.topAsks(DEPTH));
+        Quote prev = quotes.get(symbol);
+        double last = !Double.isNaN(lastTrade) ? lastTrade : prev != null ? prev.last() : Double.NaN;
+        quotes.put(symbol, new Quote(bids, asks, last));
+        agentInbox.post(new SimEvent.Depth(symbol, bids, asks));
+    }
+
+    private static List<MarketView.Level> levels(List<PriceLevel> levels) {
+        return levels.stream()
+                .map(l -> new MarketView.Level(l.price.doubleValue(), l.getTotalQuantity().doubleValue()))
+                .toList();
+    }
+
+    public Quote quote(String symbol) {
+        return quotes.getOrDefault(symbol, new Quote(List.of(), List.of(), Double.NaN));
+    }
+
+    public long tradeCount() {
+        return tradeCount;
+    }
+}
