@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - ConfigService
+          - discoveryService
+          - InstrumentService
+          - MarketDataService
+          - ExchangeService
+          - order-service
+          - portfolio-service
+    defaults:
+      run:
+        working-directory: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: ${{ matrix.service }}/pom.xml
+
+      # Unit tests only: the generated *ApplicationTests boot a full Spring context and
+      # need Postgres/Kafka/config-server, which the end-to-end smoke test covers instead.
+      - name: Build and unit test
+        run: mvn -B -ntp clean verify "-Dtest=!*ApplicationTests" -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/surefire-reports/
+          if-no-files-found: ignore
+
+  config:
+    name: compose + scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
+      - name: Check smoke test script compiles
+        run: python3 -m py_compile scripts/smoke_test.py
+      - name: Guard against committed secrets
+        run: |
+          if git grep -nIiE 'neon\.tech|upstash\.io|npg_[A-Za-z0-9]{6,}|rediss://[^$]' -- . ':!.github'; then
+            echo "::error::Possible credentials committed — use \${ENV_VAR} placeholders and .env instead"
+            exit 1
+          fi
