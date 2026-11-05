@@ -50,7 +50,7 @@ class FakeBacktestServer:
             return observation(4, placed=[{"index": n_cancels, "orderId": "BT-1"}],
                                rejected=[{"index": n_cancels + 1, "reason": "Insufficient available cash"}],
                                fills=[{"orderId": "BT-1", "symbol": "AAPL", "side": "BUY", "quantity": 10,
-                                       "price": 100.1, "tick": 0}],
+                                       "price": 100.1, "fee": 1.0, "tick": 0}],
                                positions={"AAPL": {"quantity": 10, "available": 10, "averageCost": 100.1}})
         positions = {"AAPL": {"quantity": 10, "available": 10, "averageCost": 100.1}}
         return observation(4 * self.step_no, done=self.step_no >= 3, positions=positions)
@@ -130,6 +130,19 @@ class BacktestRunnerTest(unittest.TestCase):
         s = Recorder()
         self.run_fake(s)
         self.assertEqual(s.fills, [("BUY", 10, 100.1, 10)])
+
+    def test_fills_carry_their_fee_and_fees_are_on_by_default(self):
+        server, result, _ = self.run_fake(Recorder())
+        self.assertEqual(result.fills[0].fee, 1.0)
+        create = [r for r in server.requests if r[1] == "/api/backtests"][0][2]
+        self.assertIs(create["fees"], True)
+
+    def test_backtest_without_fees_is_requested_explicitly(self):
+        server = FakeBacktestServer()
+        with redirect_stdout(io.StringIO()):
+            run_backtest(Recorder(), ticks=12, seed=42, http=server, fees=False)
+        create = [r for r in server.requests if r[1] == "/api/backtests"][0][2]
+        self.assertIs(create["fees"], False)
 
     def test_upload_logs_in_and_posts_the_result(self):
         _, result, _ = self.run_fake(Recorder())
@@ -279,6 +292,13 @@ class ReportTest(unittest.TestCase):
         text = format_report(m, seed=7)
         self.assertIn("seed 7", text)
         self.assertIn("—", text)
+
+    def test_report_shows_fees_or_marks_pre_fee_results(self):
+        self.assertIn("Fees paid", format_report(dict(METRICS, feesPaid=12.5)))
+        self.assertIn("12.50", format_report(dict(METRICS, feesPaid=12.5)))
+        old = dict(METRICS)
+        old.pop("feesPaid", None)
+        self.assertIn("pre-fees", format_report(old))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ import java.util.function.ToDoubleFunction;
  * (portfolio-service): an order reserves what it could spend — cash for a BUY (limit x qty,
  * or price + 10% for MARKET), shares for a SELL — no short selling, each fill settles at once,
  * and whatever is still reserved is released when the order finishes.
+ *
+ * Exchange fees work as in portfolio-service: a BUY also reserves its worst-case fee (taker
+ * rate); each fill's fee leaves cash and counts against realized P&L.
  */
 public class StrategyAccount {
 
@@ -55,8 +58,10 @@ public class StrategyAccount {
         public double remaining() { return remaining; }
     }
 
+    private final double takerFeeRate;
     private double cash;
     private double reservedCash;
+    private double feesPaid;
     private double realizedPnl;
     private long fills;
     private int winningSells;
@@ -65,7 +70,12 @@ public class StrategyAccount {
     private final Map<String, Working> working = new LinkedHashMap<>();
 
     public StrategyAccount(double startingCash) {
+        this(startingCash, 0);
+    }
+
+    public StrategyAccount(double startingCash, double takerFeeRate) {
         this.cash = startingCash;
+        this.takerFeeRate = takerFeeRate;
     }
 
     /**
@@ -74,7 +84,7 @@ public class StrategyAccount {
      */
     public String reserve(String id, String symbol, Side side, String type, double price, double quantity, double reference) {
         if (side == Side.BUY) {
-            double unit = "MARKET".equals(type) ? reference * MARKET_BUY_BUFFER : price;
+            double unit = ("MARKET".equals(type) ? reference * MARKET_BUY_BUFFER : price) * (1 + takerFeeRate);
             if (!(unit > 0)) return "No market price for " + symbol + " yet";
             double need = unit * quantity;
             if (need > availableCash() + 1e-9) {
@@ -94,11 +104,19 @@ public class StrategyAccount {
         return null;
     }
 
-    /** A fill for one of our orders. */
+    /** A fill for one of our orders, without a fee. */
     public void onFill(String id, double qty, double price, double leaves) {
+        onFill(id, qty, price, leaves, 0);
+    }
+
+    /** A fill for one of our orders; {@code fee} is paid from cash and booked against realized P&L. */
+    public void onFill(String id, double qty, double price, double leaves, double fee) {
         Working w = working.get(id);
         if (w == null) return;
         fills++;
+        cash -= fee;
+        realizedPnl -= fee;
+        feesPaid += fee;
         Position p = positions.computeIfAbsent(w.symbol, s -> new Position());
         if (w.side == Side.BUY) {
             reservedCash = Math.max(0, reservedCash - w.reservedPerUnit * qty);
@@ -109,6 +127,7 @@ public class StrategyAccount {
         } else {
             double pnl = (price - p.averageCost) * qty;
             realizedPnl += pnl;
+            pnl -= fee;   // a winning sell is one that made money after its fee
             if (pnl > 0) winningSells++; else if (pnl < 0) losingSells++;
             cash += qty * price;
             p.quantity -= qty;
@@ -157,6 +176,7 @@ public class StrategyAccount {
     public double reservedCash() { return reservedCash; }
     public double availableCash() { return cash - reservedCash; }
     public double realizedPnl() { return realizedPnl; }
+    public double feesPaid() { return feesPaid; }
     public long fills() { return fills; }
     public int winningSells() { return winningSells; }
     public int losingSells() { return losingSells; }

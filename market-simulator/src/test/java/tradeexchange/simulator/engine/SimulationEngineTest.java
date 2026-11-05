@@ -84,7 +84,7 @@ class SimulationEngineTest {
         engine.tick();
         var bid = gw.orders.stream().filter(o -> o.side() == Side.BUY).findFirst().orElseThrow();
 
-        inbox.post(new SimEvent.Fill(bid.id(), 10, bid.price().doubleValue(), bid.qty().doubleValue() - 10));
+        inbox.post(new SimEvent.Fill(bid.id(), 10, bid.price().doubleValue(), bid.qty().doubleValue() - 10, 0));
         engine.tick();
 
         Agent mm = engine.agents().get(0);

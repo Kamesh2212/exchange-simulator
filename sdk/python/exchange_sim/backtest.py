@@ -44,15 +44,20 @@ class BacktestResult:
 
 def run_backtest(strategy: Strategy, ticks: int = 14_400, seed: Optional[int] = None,
                  warmup_ticks: int = 240, starting_cash: float = 100_000,
-                 url: str = DEFAULT_URL, http: Optional[Http] = None, quiet: bool = False) -> BacktestResult:
+                 url: str = DEFAULT_URL, http: Optional[Http] = None, quiet: bool = False,
+                 fees: bool = True) -> BacktestResult:
     """
     Backtest ``strategy`` for ``ticks`` market ticks (1 tick = 0.25 simulated seconds,
     so the default 14,400 is one simulated hour). The same ``seed`` reproduces the same
     market, so changes to your strategy can be compared fairly.
+
+    Fills pay the exchange's fees (0.02% for resting orders, 0.10% for orders that trade
+    immediately), as live trading does. ``fees=False`` runs without them, for comparison.
     """
     http = http or Http(url)
     created = http.post("/api/backtests", {
-        "ticks": ticks, "warmupTicks": warmup_ticks, "seed": seed, "startingCash": starting_cash})
+        "ticks": ticks, "warmupTicks": warmup_ticks, "seed": seed, "startingCash": starting_cash,
+        "fees": fees})
     bt_id, seed = created["id"], created["seed"]
     ctx = Context()
     fills: List[Fill] = []
@@ -82,7 +87,8 @@ def run_backtest(strategy: Strategy, ticks: int = 14_400, seed: Optional[int] = 
                 ctx.log(f"rejected: {r['reason']}")
             _apply(ctx, obs)
             for f in obs["fills"]:
-                fill = Fill(f["orderId"], f["symbol"], f["side"], f["quantity"], f["price"])
+                fill = Fill(f["orderId"], f["symbol"], f["side"], f["quantity"], f["price"],
+                            f.get("fee", 0.0))
                 fills.append(fill)
                 strategy.on_fill(ctx, fill)
             if obs["done"]:
@@ -118,6 +124,7 @@ def _apply(ctx: Context, obs: Dict[str, Any]) -> None:
     ctx.available_cash = acct["availableCash"]
     ctx.equity = acct["equity"]
     ctx.realized_pnl = acct["realizedPnl"]
+    ctx.fees_paid = acct.get("feesPaid", 0.0)
     ctx._positions = {s: p["quantity"] for s, p in acct["positions"].items()}
     ctx._avg_cost = {s: p["averageCost"] for s, p in acct["positions"].items()}
     ctx._markets = {

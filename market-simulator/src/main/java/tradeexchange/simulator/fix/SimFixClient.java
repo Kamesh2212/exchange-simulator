@@ -154,7 +154,8 @@ public class SimFixClient implements Application, OrderGateway, SmartLifecycle {
             switch (execType) {
                 case ExecType.PARTIAL_FILL, ExecType.FILL, ExecType.TRADE -> inbox.post(new SimEvent.Fill(id,
                         report.getDouble(LastQty.FIELD), report.getDouble(LastPx.FIELD),
-                        report.getDouble(LeavesQty.FIELD)));
+                        report.getDouble(LeavesQty.FIELD),
+                        report.isSetField(Commission.FIELD) ? report.getDouble(Commission.FIELD) : 0));
                 case ExecType.CANCELED, ExecType.EXPIRED -> inbox.post(new SimEvent.OrderDone(id, false, null));
                 case ExecType.REJECTED -> inbox.post(new SimEvent.OrderDone(id, true,
                         report.isSetField(Text.FIELD) ? report.getString(Text.FIELD) : null));

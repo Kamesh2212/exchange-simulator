@@ -1,5 +1,6 @@
 package tradeexchange.simulator.backtest;
 
+import tradeexchange.exchangeservice.rules.MarketRules;
 import tradeexchange.simulator.config.SimulatorProperties;
 import tradeexchange.simulator.engine.EventInbox;
 import tradeexchange.simulator.engine.OrderGateway;
@@ -30,7 +31,8 @@ public class BacktestSession {
     public record MarketSnapshot(Double bid, Double ask, Double last, Double mid,
                                  List<double[]> bids, List<double[]> asks) {}
 
-    public record FillReport(String orderId, String symbol, String side, double quantity, double price, long tick) {}
+    public record FillReport(String orderId, String symbol, String side, double quantity, double price,
+                             double fee, long tick) {}
 
     public record Closed(String orderId, String reason) {}
 
@@ -40,7 +42,7 @@ public class BacktestSession {
     public record PositionView(double quantity, double available, double averageCost) {}
 
     public record AccountView(double cash, double reservedCash, double availableCash, double equity,
-                              double realizedPnl, Map<String, PositionView> positions) {}
+                              double realizedPnl, double feesPaid, Map<String, PositionView> positions) {}
 
     public record Placed(int index, String orderId) {}
 
@@ -73,6 +75,11 @@ public class BacktestSession {
     private volatile long lastUsed = System.currentTimeMillis();
 
     public BacktestSession(String id, SimulatorProperties base, long seed, int ticks, int warmupTicks, double startingCash) {
+        this(id, base, seed, ticks, warmupTicks, startingCash, MarketRules.DEFAULT);
+    }
+
+    public BacktestSession(String id, SimulatorProperties base, long seed, int ticks, int warmupTicks, double startingCash,
+                           MarketRules rules) {
         this.id = id;
         this.seed = seed;
         this.totalTicks = ticks;
@@ -83,9 +90,9 @@ public class BacktestSession {
         SimulatorProperties props = new SimulatorProperties(false, base.tickMs(), seed, base.instrumentServiceUrl(),
                 base.fix(), base.instruments(), base.news(), base.agents());
         EventInbox inbox = new EventInbox();
-        this.exchange = new LocalExchange(inbox, this::onStrategyEvent);
+        this.exchange = new LocalExchange(inbox, this::onStrategyEvent, rules);
         this.market = new SimulationEngine(props, exchange, inbox);
-        this.account = new StrategyAccount(startingCash);
+        this.account = new StrategyAccount(startingCash, rules.takerFeeRate().doubleValue());
         this.equity = new double[ticks + 1];
 
         // let the simulated traders build a book before the strategy arrives
@@ -179,8 +186,9 @@ public class BacktestSession {
             case SimEvent.Fill f -> {
                 StrategyAccount.Working w = account.workingOrder(f.orderId());
                 if (w == null) return;
-                account.onFill(f.orderId(), f.quantity(), f.price(), f.leaves());
-                newFills.add(new FillReport(f.orderId(), w.symbol(), w.side().name(), f.quantity(), f.price(), tick));
+                account.onFill(f.orderId(), f.quantity(), f.price(), f.leaves(), f.fee());
+                newFills.add(new FillReport(f.orderId(), w.symbol(), w.side().name(), f.quantity(), f.price(),
+                        f.fee(), tick));
             }
             case SimEvent.OrderDone d -> {
                 if (account.isWorking(d.orderId())) {
@@ -215,7 +223,7 @@ public class BacktestSession {
         Map<String, PositionView> positions = new LinkedHashMap<>();
         account.positions().forEach((s, p) -> positions.put(s, new PositionView(p.quantity(), p.available(), round(p.averageCost()))));
         AccountView acct = new AccountView(round(account.cash()), round(account.reservedCash()), round(account.availableCash()),
-                round(account.equity(this::mark)), round(account.realizedPnl()), positions);
+                round(account.equity(this::mark)), round(account.realizedPnl()), round(account.feesPaid()), positions);
 
         return new Observation(id, tick, totalTicks - tick, isDone(), round(tick * tickSeconds), markets,
                 List.copyOf(newFills), List.copyOf(newClosed), open, acct, placed, rejected);
@@ -228,7 +236,7 @@ public class BacktestSession {
             if (start > 0 && !Double.isNaN(end)) buyAndHold.put(s, round((end / start - 1) * 100));
         });
         return BacktestMetrics.compute(startingCash, equity, tick, 60.0 / tickSeconds,
-                account.realizedPnl(), account.unrealizedPnl(this::mark), account.fills(),
+                account.realizedPnl(), account.unrealizedPnl(this::mark), account.feesPaid(), account.fills(),
                 account.winningSells(), account.losingSells(), buyAndHold);
     }
 
@@ -244,6 +252,7 @@ public class BacktestSession {
         return Math.round(v * 100) / 100.0;
     }
 
+    public MarketRules rules() { return exchange.rules(); }
     public String id() { return id; }
     public long seed() { return seed; }
     public int totalTicks() { return totalTicks; }

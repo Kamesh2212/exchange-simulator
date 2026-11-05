@@ -52,6 +52,7 @@ class Fill:
     side: str        # "BUY" | "SELL"
     quantity: float
     price: float
+    fee: float = 0.0  # exchange fee for this fill (0.02% maker / 0.10% taker)
 
 
 @dataclass
@@ -78,7 +79,8 @@ class Context:
         self.cash: float = 0.0
         self.available_cash: float = 0.0
         self.equity: float = 0.0
-        self.realized_pnl: float = 0.0
+        self.realized_pnl: float = 0.0   # after fees
+        self.fees_paid: float = 0.0
         self.open_orders: List[Order] = []
         self._markets: Dict[str, Market] = {}
         self._positions: Dict[str, float] = {}
