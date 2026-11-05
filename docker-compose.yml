@@ -216,5 +216,47 @@ services:
       retries: 10
       start_period: 20s
 
+  # ---------- web UI (MERN) ----------
+
+  mongo:
+    image: mongo:7
+    container_name: mongo
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: ./web
+    container_name: web
+    ports:
+      - "3000:3000"
+    depends_on:
+      mongo: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      portfolio-service: { condition: service_healthy }
+      instrument-service: { condition: service_healthy }
+    environment:
+      MONGO_URL: mongodb://mongo:27017/exchange_web
+      KAFKA_BROKERS: kafka:9092
+      JWT_SECRET: ${WEB_JWT_SECRET:-dev-only-web-secret-change-me}
+      STARTING_CASH: ${STARTING_CASH:-100000}
+      ORDER_SERVICE_URL: http://order-service:8084
+      PORTFOLIO_SERVICE_URL: http://portfolio-service:8085
+      INSTRUMENT_SERVICE_URL: http://instrument-service:8081
+      MARKET_DATA_SERVICE_URL: http://market-data-service:8087
+      SIMULATOR_URL: http://market-simulator:8090
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   pgdata:
+  mongodata:

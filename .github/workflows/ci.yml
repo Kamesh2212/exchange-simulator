@@ -55,6 +55,26 @@ jobs:
           path: ${{ matrix.service }}/target/surefire-reports/
           if-no-files-found: ignore
 
+  web:
+    name: web (React + Express)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            web/server/package-lock.json
+            web/client/package-lock.json
+      - name: Server — install and test
+        working-directory: web/server
+        run: npm ci && npm test
+      - name: Client — install, type-check, test and build
+        working-directory: web/client
+        run: npm ci && npm test && npm run build
+
   config:
     name: compose + scripts
     runs-on: ubuntu-latest

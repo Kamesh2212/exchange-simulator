@@ -1,0 +1,25 @@
+// All settings come from the environment; defaults suit `npm run dev` against the local Docker stack.
+import { fileURLToPath } from 'node:url';
+
+const env = process.env;
+
+export const config = {
+  port: Number(env.PORT ?? 3000),
+  mongoUrl: env.MONGO_URL ?? 'mongodb://localhost:27017/exchange_web',
+  kafkaBrokers: (env.KAFKA_BROKERS ?? 'localhost:9092').split(','),
+  jwtSecret: env.JWT_SECRET ?? 'dev-only-web-secret-change-me',
+  cookieSecure: env.COOKIE_SECURE === 'true',
+  startingCash: Number(env.STARTING_CASH ?? 100000),
+  clientDist: env.CLIENT_DIST ?? fileURLToPath(new URL('../../client/dist', import.meta.url)),
+  services: {
+    orders: env.ORDER_SERVICE_URL ?? 'http://localhost:8084',
+    portfolio: env.PORTFOLIO_SERVICE_URL ?? 'http://localhost:8085',
+    instruments: env.INSTRUMENT_SERVICE_URL ?? 'http://localhost:8081',
+    market: env.MARKET_DATA_SERVICE_URL ?? 'http://localhost:8087',
+    simulator: env.SIMULATOR_URL ?? 'http://localhost:8090',
+  },
+};
+
+if (!env.JWT_SECRET) {
+  console.warn('[config] JWT_SECRET not set — using an insecure development secret');
+}

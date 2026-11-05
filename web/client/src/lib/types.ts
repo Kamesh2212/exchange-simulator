@@ -1,0 +1,140 @@
+// Shapes returned by the gateway (web/server) — mirrors the Java services' JSON.
+
+export type Side = 'BUY' | 'SELL';
+export type OrderType = 'MARKET' | 'LIMIT';
+export type OrderStatus =
+  | 'PENDING'
+  | 'EXECUTING'
+  | 'PARTIALLY_FILLED'
+  | 'PENDING_CANCEL'
+  | 'FILLED'
+  | 'CANCELLED'
+  | 'FAILED';
+
+export interface User {
+  username: string;
+  userId: string;
+  portfolioId: string;
+  startingCash: number;
+}
+
+export interface Position {
+  id: string;
+  symbol: string;
+  quantity: number;
+  reservedQuantity: number;
+  availableQuantity: number;
+  averageCost: number;
+  currentPrice: number;
+  marketValue: number;
+  unrealizedPnl: number;
+  unrealizedPnlPercent: number;
+}
+
+export interface Portfolio {
+  cashBalance: number;
+  reservedCash: number;
+  availableCash: number;
+  realizedPnl: number;
+  totalMarketValue: number;
+  totalUnrealizedPnl: number;
+  totalPortfolioValue: number;
+  startingCash: number;
+  totalPnl: number;
+  currency: string;
+  positions: Position[];
+}
+
+export interface Order {
+  id: string;
+  symbol: string;
+  side: Side;
+  orderType: OrderType;
+  quantity: number;
+  price: number | null;
+  filledQuantity: number;
+  remainingQuantity: number;
+  executedPrice: number | null;
+  totalValue: number | null;
+  status: OrderStatus;
+  failureReason: string | null;
+  createdAt: string;
+}
+
+export interface Quote {
+  symbol: string;
+  price: number;
+  open: number;
+  high: number;
+  low: number;
+  volume: number;
+  changePercent: number;
+}
+
+export interface Level {
+  price: number;
+  quantity: number;
+  orders: number | null;
+}
+
+export interface Book {
+  symbol: string;
+  bids: Level[];
+  asks: Level[];
+}
+
+export interface Trade {
+  id: string;
+  symbol: string;
+  price: number;
+  quantity: number;
+  side: Side | null; // aggressor
+  time: number;
+}
+
+export interface Candle {
+  time: number; // bucket start, epoch ms
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface SimInstrument {
+  symbol: string;
+  fairValue: number;
+  lastTrade: number | null;
+  bestBid: number | null;
+  bestAsk: number | null;
+  spread: number | null;
+  trades: number;
+  volume: number;
+}
+
+export interface NewsEvent {
+  at: string;
+  symbol: string;
+  movePct: number;
+  manual: boolean;
+}
+
+export interface SimStatus {
+  running: boolean;
+  connected: boolean;
+  tick: number;
+  agents: number;
+  ordersSent: number;
+  fills: number;
+  instruments: SimInstrument[];
+  news: NewsEvent[];
+}
+
+export interface LeaderRow {
+  rank: number;
+  name: string;
+  kind: string;
+  pnl: number;
+  value: number | null;
+  positions: number;
+}
