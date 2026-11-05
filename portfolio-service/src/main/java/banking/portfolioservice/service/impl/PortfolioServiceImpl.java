@@ -44,6 +44,7 @@ public class PortfolioServiceImpl implements PortfolioService {
     private final PortfolioRepository portfolioRepository;
     private final PositionRepository positionRepository;
     private final MarketDataClient marketDataClient;
+    private final banking.portfolioservice.repository.ProcessedOperationRepository processedOperations;
 
     @Override
     @Transactional
@@ -97,8 +98,9 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     @Transactional
-    public PortfolioResponse reserveCash(UUID userId, CashRequest request) {
+    public PortfolioResponse reserveCash(UUID userId, CashRequest request, String idempotencyKey) {
         Portfolio portfolio = lock(userId);
+        if (alreadyApplied(idempotencyKey)) return toResponse(portfolio);
         BigDecimal available = availableCash(portfolio);
 
         if (available.compareTo(request.getAmount()) < 0) {
@@ -112,8 +114,9 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     @Transactional
-    public PortfolioResponse releaseCash(UUID userId, CashRequest request) {
+    public PortfolioResponse releaseCash(UUID userId, CashRequest request, String idempotencyKey) {
         Portfolio portfolio = lock(userId);
+        if (alreadyApplied(idempotencyKey)) return toResponse(portfolio);
         portfolio.setReservedCash(clampAtZero(portfolio.getReservedCash().subtract(request.getAmount()),
                 "reservedCash", userId));
         return toResponse(portfolioRepository.save(portfolio));
@@ -121,8 +124,9 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     @Transactional
-    public PortfolioResponse reserveShares(UUID userId, SharesRequest request) {
+    public PortfolioResponse reserveShares(UUID userId, SharesRequest request, String idempotencyKey) {
         Portfolio portfolio = lock(userId);
+        if (alreadyApplied(idempotencyKey)) return toResponse(portfolio);
         Position position = positionRepository
                 .findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
                 .orElseThrow(() -> new InsufficientFundsException(
@@ -141,8 +145,9 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     @Transactional
-    public PortfolioResponse releaseShares(UUID userId, SharesRequest request) {
+    public PortfolioResponse releaseShares(UUID userId, SharesRequest request, String idempotencyKey) {
         Portfolio portfolio = lock(userId);
+        if (alreadyApplied(idempotencyKey)) return toResponse(portfolio);
         positionRepository.findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
                 .ifPresent(position -> {
                     position.setReservedQuantity(clampAtZero(
@@ -158,8 +163,9 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     @Transactional
-    public PortfolioResponse applyFill(UUID userId, FillRequest fill) {
+    public PortfolioResponse applyFill(UUID userId, FillRequest fill, String idempotencyKey) {
         Portfolio portfolio = lock(userId);
+        if (alreadyApplied(idempotencyKey)) return toResponse(portfolio);
         BigDecimal notional = fill.getQuantity().multiply(fill.getPrice()).setScale(SCALE, RoundingMode.HALF_UP);
 
         if (fill.getSide() == FillRequest.Side.BUY) {
@@ -234,6 +240,20 @@ public class PortfolioServiceImpl implements PortfolioService {
     }
 
     // --- helpers ---
+
+    /**
+     * True if this key was applied before (the caller is retrying). Otherwise records it in the
+     * current transaction, so it commits — or rolls back — together with the change itself.
+     */
+    private boolean alreadyApplied(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) return false;
+        if (processedOperations.existsById(idempotencyKey)) {
+            log.info("Idempotency-Key {} already applied — ignoring repeat", idempotencyKey);
+            return true;
+        }
+        processedOperations.save(new banking.portfolioservice.entity.ProcessedOperation(idempotencyKey));
+        return false;
+    }
 
     private void addToPosition(Portfolio portfolio, UUID instrumentId, String symbol,
                                BigDecimal quantity, BigDecimal price) {

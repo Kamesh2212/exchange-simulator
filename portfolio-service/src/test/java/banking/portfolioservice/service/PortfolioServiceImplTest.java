@@ -35,6 +35,7 @@ class PortfolioServiceImplTest {
     private PortfolioRepository portfolios;
     private PositionRepository positions;
     private PortfolioServiceImpl service;
+    private final java.util.Set<String> appliedKeys = new java.util.HashSet<>();
 
     private Portfolio portfolio;
     private final List<Position> store = new ArrayList<>();
@@ -45,7 +46,13 @@ class PortfolioServiceImplTest {
         positions = mock(PositionRepository.class);
         MarketDataClient market = mock(MarketDataClient.class);
         when(market.getPrice(anyString())).thenThrow(new RuntimeException("no market data in unit tests"));
-        service = new PortfolioServiceImpl(portfolios, positions, market);
+        var processed = mock(banking.portfolioservice.repository.ProcessedOperationRepository.class);
+        when(processed.existsById(anyString())).thenAnswer(i -> appliedKeys.contains(i.<String>getArgument(0)));
+        when(processed.save(any())).thenAnswer(i -> {
+            appliedKeys.add(((banking.portfolioservice.entity.ProcessedOperation) i.getArgument(0)).getIdempotencyKey());
+            return i.getArgument(0);
+        });
+        service = new PortfolioServiceImpl(portfolios, positions, market, processed);
 
         portfolio = Portfolio.builder().id(UUID.randomUUID()).userId(USER)
                 .cashBalance(new BigDecimal("1000")).build();
@@ -81,7 +88,7 @@ class PortfolioServiceImplTest {
 
     @Test
     void reserveCashReducesAvailableButNotBalance() {
-        var r = service.reserveCash(USER, new CashRequest(new BigDecimal("600")));
+        var r = service.reserveCash(USER, new CashRequest(new BigDecimal("600")), null);
 
         assertThat(r.getCashBalance()).isEqualByComparingTo("1000");
         assertThat(r.getReservedCash()).isEqualByComparingTo("600");
@@ -90,17 +97,17 @@ class PortfolioServiceImplTest {
 
     @Test
     void cannotReserveMoreThanAvailable() {
-        service.reserveCash(USER, new CashRequest(new BigDecimal("600")));
+        service.reserveCash(USER, new CashRequest(new BigDecimal("600")), null);
 
         // the second order would double-spend: 600 + 600 > 1000
-        assertThatThrownBy(() -> service.reserveCash(USER, new CashRequest(new BigDecimal("600"))))
+        assertThatThrownBy(() -> service.reserveCash(USER, new CashRequest(new BigDecimal("600")), null))
                 .isInstanceOf(InsufficientFundsException.class);
         assertThat(portfolio.getReservedCash()).isEqualByComparingTo("600");
     }
 
     @Test
     void withdrawCannotTouchReservedCash() {
-        service.reserveCash(USER, new CashRequest(new BigDecimal("900")));
+        service.reserveCash(USER, new CashRequest(new BigDecimal("900")), null);
 
         assertThatThrownBy(() -> service.withdraw(USER, new CashRequest(new BigDecimal("200"))))
                 .isInstanceOf(InsufficientFundsException.class);
@@ -108,8 +115,8 @@ class PortfolioServiceImplTest {
 
     @Test
     void releaseNeverDrivesReservationNegative() {
-        service.reserveCash(USER, new CashRequest(new BigDecimal("100")));
-        service.releaseCash(USER, new CashRequest(new BigDecimal("100.004")));
+        service.reserveCash(USER, new CashRequest(new BigDecimal("100")), null);
+        service.releaseCash(USER, new CashRequest(new BigDecimal("100.004")), null);
 
         assertThat(portfolio.getReservedCash()).isEqualByComparingTo("0");
     }
@@ -118,16 +125,16 @@ class PortfolioServiceImplTest {
 
     @Test
     void cannotSellSharesYouDoNotHave() {
-        assertThatThrownBy(() -> service.reserveShares(USER, new SharesRequest("AAPL", BigDecimal.ONE)))
+        assertThatThrownBy(() -> service.reserveShares(USER, new SharesRequest("AAPL", BigDecimal.ONE), null))
                 .isInstanceOf(InsufficientFundsException.class);
     }
 
     @Test
     void cannotReserveSameSharesTwice() {
         holding("10", "100");
-        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("8")));
+        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("8")), null);
 
-        assertThatThrownBy(() -> service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("3"))))
+        assertThatThrownBy(() -> service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("3")), null))
                 .isInstanceOf(InsufficientFundsException.class);
     }
 
@@ -135,10 +142,10 @@ class PortfolioServiceImplTest {
 
     @Test
     void buyFillPaysCashReleasesReservationAndAddsShares() {
-        service.reserveCash(USER, new CashRequest(new BigDecimal("500")));   // 5 @ limit 100
+        service.reserveCash(USER, new CashRequest(new BigDecimal("500")), null);   // 5 @ limit 100
 
         // filled 5 @ 98 (price improvement): pays 490, releases the full 500 reserved
-        var r = service.applyFill(USER, fill(FillRequest.Side.BUY, "5", "98", "500"));
+        var r = service.applyFill(USER, fill(FillRequest.Side.BUY, "5", "98", "500"), null);
 
         assertThat(r.getCashBalance()).isEqualByComparingTo("510");
         assertThat(r.getReservedCash()).isEqualByComparingTo("0");
@@ -152,7 +159,7 @@ class PortfolioServiceImplTest {
     @Test
     void buyFillsAverageTheCost() {
         holding("10", "100");
-        service.applyFill(USER, fill(FillRequest.Side.BUY, "10", "110", "0"));
+        service.applyFill(USER, fill(FillRequest.Side.BUY, "10", "110", "0"), null);
 
         assertThat(store.get(0).getQuantity()).isEqualByComparingTo("20");
         assertThat(store.get(0).getAverageCost()).isEqualByComparingTo("105");
@@ -161,10 +168,10 @@ class PortfolioServiceImplTest {
     @Test
     void sellingWholePositionBooksRealizedPnlAndRemovesPosition() {
         holding("10", "100");
-        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("10")));
+        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("10")), null);
 
         // previously this path divided by zero when the position went flat
-        var r = service.applyFill(USER, fill(FillRequest.Side.SELL, "10", "120", null));
+        var r = service.applyFill(USER, fill(FillRequest.Side.SELL, "10", "120", null), null);
 
         assertThat(r.getCashBalance()).isEqualByComparingTo("2200");
         assertThat(r.getRealizedPnl()).isEqualByComparingTo("200");
@@ -174,9 +181,9 @@ class PortfolioServiceImplTest {
     @Test
     void partialSellKeepsAverageCostAndReleasesOnlyFilledShares() {
         holding("10", "100");
-        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("6")));
+        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("6")), null);
 
-        service.applyFill(USER, fill(FillRequest.Side.SELL, "4", "90", null));
+        service.applyFill(USER, fill(FillRequest.Side.SELL, "4", "90", null), null);
 
         Position p = store.get(0);
         assertThat(p.getQuantity()).isEqualByComparingTo("6");
@@ -188,8 +195,39 @@ class PortfolioServiceImplTest {
     @Test
     void sellFillLargerThanPositionIsRefused() {
         holding("3", "100");
-        assertThatThrownBy(() -> service.applyFill(USER, fill(FillRequest.Side.SELL, "5", "100", null)))
+        assertThatThrownBy(() -> service.applyFill(USER, fill(FillRequest.Side.SELL, "5", "100", null), null))
                 .isInstanceOf(InsufficientFundsException.class);
         verify(portfolios, never()).save(eq(portfolio));
+    }
+
+    // ---------- idempotency (callers retry until they succeed) ----------
+
+    @Test
+    void repeatedFillWithTheSameKeyIsAppliedOnce() {
+        service.reserveCash(USER, new CashRequest(new BigDecimal("500")), "reserve:o1");
+        service.applyFill(USER, fill(FillRequest.Side.BUY, "5", "100", "500"), "exec-1");
+        service.applyFill(USER, fill(FillRequest.Side.BUY, "5", "100", "500"), "exec-1");   // retry
+
+        assertThat(portfolio.getCashBalance()).isEqualByComparingTo("500");
+        assertThat(store.get(0).getQuantity()).isEqualByComparingTo("5");
+    }
+
+    @Test
+    void repeatedReleaseCannotFreeAnotherOrdersReservation() {
+        service.reserveCash(USER, new CashRequest(new BigDecimal("300")), "reserve:a");
+        service.reserveCash(USER, new CashRequest(new BigDecimal("200")), "reserve:b");
+        service.releaseCash(USER, new CashRequest(new BigDecimal("300")), "release:a");
+        service.releaseCash(USER, new CashRequest(new BigDecimal("300")), "release:a");   // retry
+
+        assertThat(portfolio.getReservedCash()).isEqualByComparingTo("200");             // b still held
+    }
+
+    @Test
+    void differentKeysAreIndependentAndNoKeyMeansNoDeduplication() {
+        service.reserveCash(USER, new CashRequest(new BigDecimal("100")), "k1");
+        service.reserveCash(USER, new CashRequest(new BigDecimal("100")), "k2");
+        service.reserveCash(USER, new CashRequest(new BigDecimal("100")), null);
+        service.reserveCash(USER, new CashRequest(new BigDecimal("100")), null);
+        assertThat(portfolio.getReservedCash()).isEqualByComparingTo("400");
     }
 }
