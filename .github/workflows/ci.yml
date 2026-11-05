@@ -21,6 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         service:
+          - matching-core
           - ConfigService
           - discoveryService
           - InstrumentService
@@ -41,6 +42,11 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: ${{ matrix.service }}/pom.xml
+
+      # exchange-service and market-simulator depend on the shared matching engine
+      - name: Install matching-core
+        if: matrix.service == 'ExchangeService' || matrix.service == 'market-simulator'
+        run: mvn -B -ntp -f ../matching-core/pom.xml install -DskipTests
 
       # Unit tests only: the generated *ApplicationTests boot a full Spring context and
       # need Postgres/Kafka/config-server, which the end-to-end smoke test covers instead.
@@ -74,6 +80,23 @@ jobs:
       - name: Client — install, type-check, test and build
         working-directory: web/client
         run: npm ci && npm test && npm run build
+
+  python-sdk:
+    name: Python SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Examples compile
+        run: python -m py_compile examples/*.py
 
   config:
     name: compose + scripts
