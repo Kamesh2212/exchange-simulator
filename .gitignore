@@ -10,3 +10,6 @@ target/
 # QuickFIX/J runtime session store / logs
 fix-store*/
 fix-logs*/
+
+# Python bytecode cache
+__pycache__/
