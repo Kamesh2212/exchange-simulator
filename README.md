@@ -120,6 +120,7 @@ run_backtest(MyStrategy(), ticks=14_400, seed=42)   # one simulated hour, prints
 ```bash
 cd sdk/python
 python -m exchange_sim backtest examples/sma_crossover.py --seed 42
+python -m exchange_sim backtest examples/sma_crossover.py --seed 42 --upload --user alice   # show it in the web app
 EXCHANGE_PASSWORD=... python -m exchange_sim live examples/sma_crossover.py --user alice --duration 600
 ```
 
@@ -157,6 +158,7 @@ browser ──HTTP──▶ Express gateway ──REST──▶ order / portfoli
 |---|---|
 | **Trade** | live price header, candlestick chart (5s / 1m) with volume, order-book ladder (click a price to use it), trade tape, buy/sell ticket with a cost estimate and plain-English help, open orders with cancel, positions |
 | **Portfolio** | account value, total / realized / unrealized P&L, cash vs available vs reserved, positions, order history |
+| **Backtests** | run a built-in strategy (buy & hold, moving-average crossover, mean reversion) with your own parameters and seed; compare up to 6 runs' return curves and stats side by side; **Re-run** loads a run's settings and seed so you can change one thing; Python SDK results appear here too |
 | **Leaderboard** | you vs other players vs the 21 simulated traders, by profit |
 | **Market** | each stock's price, spread and volume, the hidden fair value "behind the scenes", news feed, and buttons to fire good or bad news |
 

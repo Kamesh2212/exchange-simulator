@@ -1,10 +1,11 @@
 """Command line:
 
     python -m exchange_sim backtest examples/sma_crossover.py --ticks 14400 --seed 42
+    python -m exchange_sim backtest examples/sma_crossover.py --upload --user alice   # save to the web app
     python -m exchange_sim live examples/sma_crossover.py --user alice --duration 300
 
 The file must define exactly one Strategy subclass (or name one with --strategy).
-For live mode the password is read from $EXCHANGE_PASSWORD or prompted for.
+For live mode and --upload the password is read from $EXCHANGE_PASSWORD or prompted for.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import inspect
 import os
 import sys
 
-from .backtest import DEFAULT_URL as BACKTEST_URL, run_backtest
+from .backtest import DEFAULT_URL as BACKTEST_URL, WEB_URL, run_backtest
 from .live import DEFAULT_URL as LIVE_URL, run_live
 from .strategy import Strategy
 
@@ -48,6 +49,9 @@ def main(argv=None) -> None:
     b.add_argument("--seed", type=int)
     b.add_argument("--cash", type=float, default=100_000)
     b.add_argument("--url", default=BACKTEST_URL)
+    b.add_argument("--upload", action="store_true", help="save the result to your account (web app Backtests page)")
+    b.add_argument("--user", help="web app username, for --upload")
+    b.add_argument("--web-url", default=WEB_URL)
 
     l = sub.add_parser("live", help="trade a strategy on the live simulated market")
     l.add_argument("file")
@@ -60,9 +64,15 @@ def main(argv=None) -> None:
     args = p.parse_args(argv)
     strategy = load_strategy(args.file, args.strategy)
     if args.mode == "backtest":
+        if args.upload and not args.user:
+            sys.exit("--upload needs --user")
         result = run_backtest(strategy, ticks=args.ticks, seed=args.seed, starting_cash=args.cash, url=args.url)
         for line in result.logs[-10:]:
             print("  " + line)
+        if args.upload:
+            password = os.environ.get("EXCHANGE_PASSWORD") or getpass.getpass(f"Password for {args.user}: ")
+            saved = result.upload(args.user, password, url=args.web_url)
+            print(f"Saved to your Backtests page as \"{saved['name']}\" ({args.web_url}/backtests)")
     else:
         password = os.environ.get("EXCHANGE_PASSWORD") or getpass.getpass(f"Password for {args.user}: ")
         run_live(strategy, args.user, password, duration=args.duration, interval=args.interval, url=args.url)

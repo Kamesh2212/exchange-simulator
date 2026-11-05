@@ -60,6 +60,13 @@ export const upstream = {
   // simulator
   simulatorStatus: () => request(s.simulator, '/api/simulator/status', { timeoutMs: 4000 }),
   simulatorAgents: () => request(s.simulator, '/api/simulator/agents', { timeoutMs: 4000 }),
+  // backtests (long-running steps: generous timeouts)
+  backtest: {
+    create: (body) => request(s.simulator, '/api/backtests', { method: 'POST', body, timeoutMs: 30_000 }),
+    step: (id, body) => request(s.simulator, `/api/backtests/${id}/step`, { method: 'POST', body, timeoutMs: 30_000 }),
+    result: (id) => request(s.simulator, `/api/backtests/${id}/result`, { timeoutMs: 30_000 }),
+    remove: (id) => request(s.simulator, `/api/backtests/${id}`, { method: 'DELETE' }),
+  },
   simulatorNews: (symbol, movePct) =>
     request(s.simulator, '/api/simulator/news', { method: 'POST', body: { symbol, movePct } }),
 };

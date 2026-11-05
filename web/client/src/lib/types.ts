@@ -138,3 +138,58 @@ export interface LeaderRow {
   value: number | null;
   positions: number;
 }
+
+// ---------------------------------------------------------------- backtests
+
+export interface StrategyParam {
+  name: string;
+  label: string;
+  default: number;
+  min: number;
+  max: number;
+}
+
+export interface StrategyDef {
+  key: string;
+  label: string;
+  description: string;
+  params: StrategyParam[];
+}
+
+export interface BacktestMetrics {
+  startingCash: number;
+  finalEquity: number;
+  totalPnl: number;
+  totalReturnPct: number;
+  maxDrawdownPct: number;
+  sharpe: number | null;
+  annualVolatilityPct: number | null;
+  realizedPnl: number;
+  unrealizedPnl: number;
+  fills: number;
+  winningSells: number;
+  losingSells: number;
+  winRatePct: number | null;
+  buyAndHoldReturnPct: Record<string, number>;
+  ticks: number;
+  simulatedMinutes: number;
+  equityCurve?: { tick: number; equity: number }[];
+}
+
+export interface BacktestSummary {
+  id: string;
+  name: string;
+  source: 'web' | 'sdk';
+  strategy: string | null;
+  params: Record<string, number> | null;
+  symbol: string | null;
+  seed: number;
+  ticks: number;
+  fills: number;
+  createdAt: string;
+  metrics: BacktestMetrics;
+}
+
+export interface BacktestDetail extends BacktestSummary {
+  logs: string[];
+}

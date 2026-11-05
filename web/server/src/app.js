@@ -4,11 +4,12 @@ import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import { authRouter } from './auth.js';
-import { apiRouter } from './api.js';
+import { apiRouter, listMarkets } from './api.js';
+import { backtestsRouter } from './backtests.js';
 import { UpstreamError } from './upstream.js';
 import { rateLimit } from './rateLimit.js';
 
-export function createApp({ hub, clientDist }) {
+export function createApp({ hub, clientDist, backtestSim }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '32kb' }));
@@ -26,6 +27,8 @@ export function createApp({ hub, clientDist }) {
   app.use('/api/auth/login', rateLimit({ windowMs: 60_000, max: 10 }));
   app.use('/api/auth/register', rateLimit({ windowMs: 60_000, max: 5 }));
   app.use('/api/auth', authRouter());
+  app.use('/api/backtests/run', rateLimit({ windowMs: 60_000, max: 10 }));
+  app.use('/api/backtests', backtestsRouter({ markets: listMarkets, ...(backtestSim ? { sim: backtestSim } : {}) }));
   app.use('/api', apiRouter(hub));
   app.use('/api', (req, res) => res.status(404).json({ message: 'Not found' }));
 

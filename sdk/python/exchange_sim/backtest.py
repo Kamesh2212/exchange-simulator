@@ -11,15 +11,28 @@ from .strategy import Context, Fill, Market, Order, Strategy
 DEFAULT_URL = "http://localhost:8090"
 
 
+WEB_URL = "http://localhost:3000"
+
+
 @dataclass
 class BacktestResult:
     seed: int
     metrics: Dict[str, Any]
     fills: List[Fill] = field(default_factory=list)
     logs: List[str] = field(default_factory=list)
+    name: str = "Strategy"
 
     def report(self) -> str:
         return format_report(self.metrics, seed=self.seed)
+
+    def upload(self, username: str, password: str, name: Optional[str] = None,
+               url: str = WEB_URL, http: Optional[Http] = None) -> Dict[str, Any]:
+        """Save this result to your account so it appears on the web app's Backtests page."""
+        http = http or Http(url)
+        http.post("/api/auth/login", {"username": username, "password": password})
+        return http.post("/api/backtests/results", {
+            "name": (name or self.name)[:60], "seed": self.seed,
+            "metrics": self.metrics, "logs": self.logs[-50:]})
 
     def __getattr__(self, name: str) -> Any:
         # result.total_return_pct, result.sharpe, ... read from metrics (camelCase on the wire)
@@ -82,7 +95,8 @@ def run_backtest(strategy: Strategy, ticks: int = 14_400, seed: Optional[int] = 
         except Exception:
             pass
 
-    result = BacktestResult(seed=seed, metrics=metrics, fills=fills, logs=ctx._logs)
+    result = BacktestResult(seed=seed, metrics=metrics, fills=fills, logs=ctx._logs,
+                            name=type(strategy).__name__)
     if not quiet:
         print(result.report())
     return result

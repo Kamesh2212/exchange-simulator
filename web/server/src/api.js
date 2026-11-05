@@ -10,6 +10,17 @@ import { validateNews, validateOrder } from './validation.js';
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
+/** The symbols the live market trades: the simulator's, else every active instrument. */
+export async function listMarkets() {
+  try {
+    const status = await upstream.simulatorStatus();
+    return status.instruments.map((i) => i.symbol);
+  } catch {
+    const page = await upstream.instruments();
+    return (page.content ?? []).filter((i) => i.active).map((i) => i.symbol);
+  }
+}
+
 export function apiRouter(hub) {
   const r = Router();
   const instrumentIds = new Map(); // symbol -> instrument UUID (stable, safe to cache)
@@ -25,16 +36,7 @@ export function apiRouter(hub) {
 
   // ------------------------------------------------------------ market (public)
 
-  /** The symbols the live market trades: the simulator's, else every active instrument. */
-  r.get('/markets', wrap(async (req, res) => {
-    try {
-      const status = await upstream.simulatorStatus();
-      return res.json(status.instruments.map((i) => i.symbol));
-    } catch {
-      const page = await upstream.instruments();
-      res.json((page.content ?? []).filter((i) => i.active).map((i) => i.symbol));
-    }
-  }));
+  r.get('/markets', wrap(async (req, res) => res.json(await listMarkets())));
 
   r.get('/market/:symbol', wrap(async (req, res) => {
     res.json(await upstream.price(req.params.symbol.toUpperCase()));

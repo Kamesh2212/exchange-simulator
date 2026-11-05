@@ -126,6 +126,55 @@ def main():
     _, sim = call("GET", "/api/simulator/status")
     check(sim and sim["running"], f"simulator running, {sim and sim['agents']} agents")
 
+    print("\n== backtests")
+    _, strategies = call("GET", "/api/backtests/strategies", use_session=False)
+    check([s["key"] for s in strategies] == ["buyhold", "sma", "meanrev"], "built-in strategies listed")
+    status, bad = call("POST", "/api/backtests/run", {"strategy": "sma", "symbol": "AAPL", "durationSeconds": 900,
+                                                      "params": {"fast": 50, "slow": 10}})
+    check(status == 400, f"bad parameters refused: {bad and bad.get('message')}")
+    t0 = time.time()
+    status, run = call("POST", "/api/backtests/run", {"strategy": "meanrev", "symbol": "MSFT", "durationSeconds": 900,
+                                                      "seed": 7, "params": {}})
+    check(status == 201 and run["metrics"]["ticks"] == 3600,
+          f"15-minute backtest ran in {time.time() - t0:.1f}s: {run.get('name')} {run['metrics']['totalReturnPct']:+.2f}%")
+    check(len(run["metrics"]["equityCurve"]) > 10, "result includes an equity curve")
+    status, again = call("POST", "/api/backtests/run", {"strategy": "meanrev", "symbol": "MSFT", "durationSeconds": 900,
+                                                        "seed": 7, "params": {}})
+    check(again["metrics"]["finalEquity"] == run["metrics"]["finalEquity"], "same seed + settings = same result")
+
+    upload = {"name": "MyPythonStrategy", "seed": 7, "metrics": dict(run["metrics"]), "logs": ["hello"]}
+    status, saved = call("POST", "/api/backtests/results", upload)
+    check(status == 201 and saved["source"] == "sdk", "SDK-style upload saved")
+    status, _ = call("POST", "/api/backtests/results", {"name": "x", "metrics": {"finalEquity": "lots"}})
+    check(status == 400, "malformed upload refused")
+    _, mine = call("GET", "/api/backtests")
+    check(len(mine) == 3 and "equityCurve" not in mine[0]["metrics"], f"list shows my {len(mine)} runs, without curves")
+
+    # a second user can't see or delete the first user's runs
+    other = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def as_other(method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(BASE + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"} if data else {})
+        try:
+            with other.open(req, timeout=15) as r:
+                raw = r.read()
+                return r.status, json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            return e.code, None
+    as_other("POST", "/api/auth/register", {"username": "smoke_" + secrets.token_hex(4), "password": secrets.token_urlsafe(12)})
+    status, theirs = as_other("GET", "/api/backtests")
+    check(status == 200 and theirs == [], "another user sees none of my backtests")
+    status, _ = as_other("GET", f"/api/backtests/{run['id']}")
+    check(status == 404, "another user can't open my backtest")
+    status, _ = as_other("DELETE", f"/api/backtests/{run['id']}")
+    check(status == 404, "another user can't delete my backtest")
+
+    status, _ = call("DELETE", f"/api/backtests/{run['id']}")
+    check(status == 204, "I can delete my own")
+    _, mine = call("GET", "/api/backtests")
+    check(len(mine) == 2, "deleted run is gone")
+
     print("\n== logout")
     call("POST", "/api/auth/logout")
     status, _ = call("GET", "/api/portfolio")
