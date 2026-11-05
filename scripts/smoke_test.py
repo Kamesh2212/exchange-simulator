@@ -74,6 +74,20 @@ def num(v):
     return round(float(v or 0), 4)
 
 
+def eventually(fn, timeout=10, interval=0.3):
+    """Polls fn() until it returns a truthy value (or the timeout passes) and returns the last value.
+
+    Some effects follow an order's final status by a moment: e.g. the reservation is returned by a
+    separate call to portfolio-service right after the order is marked cancelled.
+    """
+    deadline = time.time() + timeout
+    value = fn()
+    while not value and time.time() < deadline:
+        time.sleep(interval)
+        value = fn()
+    return value
+
+
 # ---------------------------------------------------------------- domain helpers
 
 def wait_for_stack(timeout=180):
@@ -174,6 +188,7 @@ def scenario_cross(symbol, iid):
 
     b, s = buyer.portfolio(), seller.portfolio()
     check(num(b["cashBalance"]) == 3100, f"buyer paid 1900 (cash {b['cashBalance']})")
+    b = eventually(lambda: (lambda p: p if num(p["reservedCash"]) == 0 else None)(buyer.portfolio())) or buyer.portfolio()
     check(num(b["reservedCash"]) == 0, f"buyer's reservation fully released (reserved {b['reservedCash']})")
     check(buyer.position(symbol)["quantity"] == 10, "buyer holds 10 shares")
     check(num(s["cashBalance"]) == 1900, f"seller received 1900 (cash {s['cashBalance']})")
@@ -199,7 +214,7 @@ def scenario_partial_then_cancel(symbol, iid):
     sell = wait_status(sell["id"], {"CANCELLED"})
     check(sell["status"] == "CANCELLED", f"exchange confirmed cancel (got {sell['status']})")
 
-    pos = seller.position(symbol)
+    pos = eventually(lambda: (lambda p: p if p and p["reservedQuantity"] == 0 else None)(seller.position(symbol)))         or seller.position(symbol)
     check(pos is not None and pos["quantity"] == 6 and pos["reservedQuantity"] == 0,
           f"seller keeps 6 shares, none reserved ({pos and (pos['quantity'], pos['reservedQuantity'])})")
 
@@ -218,7 +233,8 @@ def scenario_no_double_spend(symbol, iid):
 
     cancel(o1["id"])
     wait_status(o1["id"], {"CANCELLED"})
-    check(num(buyer.portfolio()["reservedCash"]) == 0, "cancel released the reservation")
+    released = eventually(lambda: num(buyer.portfolio()["reservedCash"]) == 0)
+    check(released, "cancel released the reservation")
 
 
 def scenario_no_naked_sell(symbol, iid):
@@ -251,7 +267,7 @@ def scenario_market_remainder(symbol, iid):
     check(buy["status"] == "CANCELLED", f"remainder cancelled by exchange (got {buy['status']})")
     check(num(buy["filledQuantity"]) == 3, f"3 of 5 filled (got {buy['filledQuantity']})")
 
-    p = buyer.portfolio()
+    p = eventually(lambda: (lambda x: x if num(x["reservedCash"]) == 0 else None)(buyer.portfolio())) or buyer.portfolio()
     check(num(p["cashBalance"]) == 1550, f"paid 3 x 150 = 450 (cash {p['cashBalance']})")
     check(num(p["reservedCash"]) == 0, f"nothing left reserved (reserved {p['reservedCash']})")
 
@@ -268,6 +284,19 @@ def simulator_running():
         return False
 
 
+def two_sided(symbol, timeout=120):
+    """Waits until the simulated market has both a bid and an ask in `symbol`.
+
+    Right after start-up (or a big news move) market makers can hit their position limits and
+    one side of the book briefly empties; a MARKET order then is — correctly — rejected.
+    """
+    def quote():
+        with urllib.request.urlopen(f"{SIMULATOR}/api/simulator/status", timeout=5) as r:
+            inst = next(i for i in json.loads(r.read())["instruments"] if i["symbol"] == symbol)
+        return inst if inst["bestBid"] and inst["bestAsk"] else None
+    return eventually(quote, timeout=timeout, interval=1)
+
+
 def scenario_trade_live_market():
     print("\n== 7. a user trades against the simulated market (AAPL)")
     status, inst = call("GET", f"{INSTRUMENT}/api/instruments/symbol/AAPL")
@@ -275,17 +304,20 @@ def scenario_trade_live_market():
     iid = inst["id"]
     trader = Trader("live-trader", cash=10000)
 
+    q = two_sided("AAPL")
+    check(q is not None, f"AAPL has buyers and sellers (bid {q and q['bestBid']} / ask {q and q['bestAsk']})")
     _, buy = trader.order("AAPL", iid, "BUY", None, 10, order_type="MARKET")
     buy = wait_status(buy["id"], {"FILLED", "CANCELLED", "FAILED"})
     check(buy["status"] == "FILLED", f"MARKET buy filled by simulated liquidity (got {buy['status']})")
     px = num(buy["executedPrice"])
     check(px > 0, f"bought 10 AAPL @ {px}")
 
+    two_sided("AAPL")
     _, sell = trader.order("AAPL", iid, "SELL", None, 10, order_type="MARKET")
     sell = wait_status(sell["id"], {"FILLED", "CANCELLED", "FAILED"})
     check(sell["status"] == "FILLED", f"MARKET sell filled (got {sell['status']})")
 
-    p = trader.portfolio()
+    p = eventually(lambda: (lambda x: x if num(x["reservedCash"]) == 0 else None)(trader.portfolio())) or trader.portfolio()
     check(trader.position("AAPL") is None, "round trip leaves no position")
     check(num(p["reservedCash"]) == 0, "no cash left reserved")
     print(f"   round-trip realized P&L: {p['realizedPnl']} (paid the spread: buy {px}, sell {sell['executedPrice']})")

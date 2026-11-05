@@ -46,6 +46,16 @@ def check(cond, msg):
         FAILURES.append(msg)
 
 
+def eventually(fn, timeout=10, interval=0.3):
+    """Polls fn() until it returns something truthy (or time runs out); returns the last value."""
+    deadline = time.time() + timeout
+    value = fn()
+    while not value and time.time() < deadline:
+        time.sleep(interval)
+        value = fn()
+    return value
+
+
 def wait_order(order_id, done=("FILLED", "CANCELLED", "FAILED"), timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -95,6 +105,11 @@ def main():
     status, bad = call("POST", "/api/orders", {"symbol": "AAPL", "side": "SELL", "type": "MARKET", "quantity": 5})
     check(status == 400, f"selling shares you don't own refused: {bad and bad.get('message')}")
 
+    # right after start-up or a news move one side of the book can be empty or thin, and a MARKET
+    # order is then (correctly) rejected or only part-filled — wait until 20 shares are on offer
+    offered = eventually(lambda: sum(l["quantity"] for l in call("GET", "/api/market/AAPL/book")[1]["depth"]["asks"]) >= 20,
+                         timeout=120, interval=1)
+    check(offered, "at least 20 AAPL on offer in the book")
     status, buy = call("POST", "/api/orders", {"symbol": "AAPL", "side": "BUY", "type": "MARKET", "quantity": 20})
     check(status == 201, "market buy accepted")
     buy = wait_order(buy["id"])
@@ -110,7 +125,9 @@ def main():
     limit = wait_order(limit["id"], done=("CANCELLED",))
     check(limit["status"] == "CANCELLED", "exchange confirmed the cancel")
 
-    _, p = call("GET", "/api/portfolio")
+    # the reservation is returned by a separate call right after the order is marked cancelled
+    p = eventually(lambda: (lambda x: x if x["reservedCash"] == 0 else None)(call("GET", "/api/portfolio")[1])) \
+        or call("GET", "/api/portfolio")[1]
     pos = next((x for x in p["positions"] if x["symbol"] == "AAPL"), None)
     check(pos and pos["quantity"] == 20, "portfolio shows 20 AAPL")
     check(p["reservedCash"] == 0, "nothing left reserved")
