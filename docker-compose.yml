@@ -1,4 +1,8 @@
 # Local stack for the exchange simulator.
+#
+# Every port is published on 127.0.0.1 only: the internal services (orders, portfolio, ...)
+# have no authentication of their own — only the web app does — so they must never be
+# reachable from other machines. To share the web app on your network set WEB_BIND=0.0.0.0.
 # Build the jars first:  ./build.sh   (or mvn package -DskipTests in each service)
 # Then:                  docker compose up --build
 
@@ -19,7 +23,7 @@ services:
     image: postgres:16-alpine
     container_name: postgres
     ports:
-      - "${POSTGRES_HOST_PORT:-5433}:5432"   # 5433 on the host to avoid clashing with a local Postgres
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"   # 5433 on the host to avoid clashing with a local Postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-exchange}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-exchange}
@@ -37,7 +41,7 @@ services:
     image: redis:7-alpine
     container_name: redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -48,7 +52,7 @@ services:
     image: confluentinc/cp-kafka:7.5.0
     container_name: kafka
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -73,7 +77,7 @@ services:
     build: ./ConfigService
     container_name: config-service
     ports:
-      - "8888:8888"
+      - "127.0.0.1:8888:8888"
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8888/actuator/health"]
       interval: 10s
@@ -85,7 +89,7 @@ services:
     build: ./discoveryService
     container_name: eureka-service
     ports:
-      - "8761:8761"
+      - "127.0.0.1:8761:8761"
     depends_on:
       config-service:
         condition: service_healthy
@@ -104,7 +108,7 @@ services:
     build: ./InstrumentService
     container_name: instrument-service
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     depends_on:
       config-service: { condition: service_healthy }
       eureka-service: { condition: service_healthy }
@@ -122,8 +126,8 @@ services:
     build: ./ExchangeService
     container_name: exchange-service
     ports:
-      - "8083:8083"
-      - "9876:9876"   # FIX acceptor
+      - "127.0.0.1:8083:8083"
+      - "127.0.0.1:9876:9876"   # FIX acceptor
     depends_on:
       config-service: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -141,7 +145,7 @@ services:
     build: ./MarketDataService
     container_name: market-data-service
     ports:
-      - "8087:8087"
+      - "127.0.0.1:8087:8087"
     depends_on:
       config-service: { condition: service_healthy }
       eureka-service: { condition: service_healthy }
@@ -164,7 +168,7 @@ services:
     build: ./portfolio-service
     container_name: portfolio-service
     ports:
-      - "8085:8085"
+      - "127.0.0.1:8085:8085"
     depends_on:
       config-service: { condition: service_healthy }
       eureka-service: { condition: service_healthy }
@@ -182,7 +186,7 @@ services:
     build: ./order-service
     container_name: order-service
     ports:
-      - "8084:8084"
+      - "127.0.0.1:8084:8084"
     depends_on:
       config-service: { condition: service_healthy }
       eureka-service: { condition: service_healthy }
@@ -197,7 +201,7 @@ services:
     build: ./market-simulator
     container_name: market-simulator
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
     depends_on:
       exchange-service: { condition: service_healthy }
       instrument-service: { condition: service_healthy }
@@ -222,7 +226,7 @@ services:
     image: mongo:7
     container_name: mongo
     ports:
-      - "27017:27017"
+      - "127.0.0.1:27017:27017"
     volumes:
       - mongodata:/data/db
     healthcheck:
@@ -235,7 +239,7 @@ services:
     build: ./web
     container_name: web
     ports:
-      - "3000:3000"
+      - "${WEB_BIND:-127.0.0.1}:3000:3000"   # WEB_BIND=0.0.0.0 to open the app to your network
     depends_on:
       mongo: { condition: service_healthy }
       kafka: { condition: service_healthy }
@@ -244,7 +248,7 @@ services:
     environment:
       MONGO_URL: mongodb://mongo:27017/exchange_web
       KAFKA_BROKERS: kafka:9092
-      JWT_SECRET: ${WEB_JWT_SECRET:-dev-only-web-secret-change-me}
+      JWT_SECRET: ${WEB_JWT_SECRET:-}   # unset: a random secret per start (sign-ins reset on restart)
       STARTING_CASH: ${STARTING_CASH:-100000}
       ORDER_SERVICE_URL: http://order-service:8084
       PORTFOLIO_SERVICE_URL: http://portfolio-service:8085
