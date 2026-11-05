@@ -32,6 +32,8 @@ spring:
 exchange:
   disruptor:
     ring-buffer-size: 65536
+    # blocking (default, idle = no CPU) | yielding | busy-spin (lowest latency, pins a core at 100%)
+    wait-strategy: ${EXCHANGE_WAIT_STRATEGY:blocking}
 
 management:
   endpoints:

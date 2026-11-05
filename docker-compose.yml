@@ -14,6 +14,7 @@ x-service-env: &service-env
   POSTGRES_PORT: "5432"
   POSTGRES_USER: ${POSTGRES_USER:-exchange}
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-exchange}
+  JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}   # e.g. -Xmx256m on small machines / CI
 
 services:
 
@@ -76,6 +77,8 @@ services:
   config-service:
     build: ./ConfigService
     container_name: config-service
+    environment:
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
     ports:
       - "127.0.0.1:8888:8888"
     healthcheck:
@@ -95,6 +98,7 @@ services:
         condition: service_healthy
     environment:
       SPRING_CLOUD_CONFIG_URI: http://config-service:8888
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8761/actuator/health"]
       interval: 10s
@@ -213,6 +217,7 @@ services:
       INSTRUMENT_SERVICE_URL: http://instrument-service:8081
       SIMULATOR_AUTO_START: ${SIMULATOR_AUTO_START:-true}
       SIMULATOR_SEED: ${SIMULATOR_SEED:-42}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8090/actuator/health"]
       interval: 10s
