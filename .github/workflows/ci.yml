@@ -98,6 +98,28 @@ jobs:
       - name: Examples compile
         run: python -m py_compile examples/*.py
 
+  e2e:
+    name: end-to-end (full stack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: "**/pom.xml"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # 13 containers on a small runner: cap each JVM's heap and keep startup cheap
+      - name: Build, start on fresh databases, run both smoke suites
+        env:
+          JAVA_TOOL_OPTIONS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+          MAVEN_OPTS: -Xmx1g
+        run: bash scripts/e2e.sh
+
   config:
     name: compose + scripts
     runs-on: ubuntu-latest
