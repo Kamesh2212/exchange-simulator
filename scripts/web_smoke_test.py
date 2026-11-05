@@ -114,12 +114,18 @@ def main():
     check(status == 201, "market buy accepted")
     buy = wait_order(buy["id"])
     check(buy["status"] == "FILLED", f"market buy filled: 20 @ {buy['executedPrice']}")
+    check(abs(buy["feesPaid"] - round(buy["totalValue"] * 0.001, 4)) < 0.01,
+          f"market buy paid the 0.10% taker fee ({buy['feesPaid']} on {buy['totalValue']})")
 
-    # a limit far below the market rests, then gets cancelled
-    status, limit = call("POST", "/api/orders", {"symbol": "AAPL", "side": "BUY", "type": "LIMIT", "quantity": 5, "price": 50})
+    # a limit 5% below the market (inside the 10% price band) rests, then gets cancelled
+    bid = call("GET", "/api/market/AAPL/book")[1]["depth"]["bids"][0]["price"]
+    price = round(bid * 0.95, 2)
+    status, limit = call("POST", "/api/orders", {"symbol": "AAPL", "side": "BUY", "type": "LIMIT", "quantity": 5, "price": price})
     check(status == 201, "resting limit buy accepted")
     _, p = call("GET", "/api/portfolio")
-    check(p["reservedCash"] == 250, f"GBP 250 reserved for it (got {p['reservedCash']})")
+    reserved = round(price * 5 * 1.001, 4)
+    check(abs(p["reservedCash"] - reserved) < 0.001, f"{reserved} reserved for it, incl. the worst-case fee (got {p['reservedCash']})")
+    check(p["feesPaid"] > 0, f"portfolio shows the fees paid so far ({p['feesPaid']})")
     status, _ = call("DELETE", f"/api/orders/{limit['id']}")
     check(status == 200, "cancel accepted")
     limit = wait_order(limit["id"], done=("CANCELLED",))

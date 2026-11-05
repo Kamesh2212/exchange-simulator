@@ -186,13 +186,18 @@ def scenario_cross(symbol, iid):
     check(buy["status"] == "FILLED", f"buy FILLED (got {buy['status']})")
     check(num(buy["executedPrice"]) == 190, "executed at the resting price 190")
 
+    # fees: the buyer took liquidity (taker 0.10% of 1900 = 1.90), the seller provided it (maker 0.02% = 0.38)
+    check(num(buy["feesPaid"]) == 1.9, f"buy order paid the 0.10% taker fee 1.90 (got {buy['feesPaid']})")
+    check(num(sell["feesPaid"]) == 0.38, f"sell order paid the 0.02% maker fee 0.38 (got {sell['feesPaid']})")
+
     b, s = buyer.portfolio(), seller.portfolio()
-    check(num(b["cashBalance"]) == 3100, f"buyer paid 1900 (cash {b['cashBalance']})")
+    check(num(b["cashBalance"]) == 3098.1, f"buyer paid 1900 + 1.90 fee (cash {b['cashBalance']})")
+    check(num(b["feesPaid"]) == 1.9, f"buyer's portfolio shows 1.90 fees paid (got {b['feesPaid']})")
     b = eventually(lambda: (lambda p: p if num(p["reservedCash"]) == 0 else None)(buyer.portfolio())) or buyer.portfolio()
     check(num(b["reservedCash"]) == 0, f"buyer's reservation fully released (reserved {b['reservedCash']})")
     check(buyer.position(symbol)["quantity"] == 10, "buyer holds 10 shares")
-    check(num(s["cashBalance"]) == 1900, f"seller received 1900 (cash {s['cashBalance']})")
-    check(num(s["realizedPnl"]) == 400, f"seller realized (190-150)*10 = 400 (got {s['realizedPnl']})")
+    check(num(s["cashBalance"]) == 1899.62, f"seller received 1900 - 0.38 fee (cash {s['cashBalance']})")
+    check(num(s["realizedPnl"]) == 399.62, f"seller realized (190-150)*10 - 0.38 fee = 399.62 (got {s['realizedPnl']})")
     check(seller.position(symbol) is None, "seller's position closed")
 
 
@@ -207,7 +212,7 @@ def scenario_partial_then_cancel(symbol, iid):
     sell = wait_status(sell["id"], {"PARTIALLY_FILLED"})
     check(sell["status"] == "PARTIALLY_FILLED", f"sell PARTIALLY_FILLED (got {sell['status']})")
     check(num(sell["filledQuantity"]) == 4, "4 of 10 filled")
-    check(num(seller.portfolio()["cashBalance"]) == 800, "partial fill already settled: seller got 800")
+    check(num(seller.portfolio()["cashBalance"]) == 799.84, "partial fill already settled: seller got 800 - 0.16 maker fee")
 
     status, body = cancel(sell["id"])
     check(status == 200 and body["status"] == "PENDING_CANCEL", f"cancel accepted -> PENDING_CANCEL ({status})")
@@ -221,15 +226,17 @@ def scenario_partial_then_cancel(symbol, iid):
 
 def scenario_no_double_spend(symbol, iid):
     print("\n== 3. cash can't be committed twice")
-    buyer = Trader("buyer3", cash=1000)
+    buyer = Trader("buyer3", cash=1500)
 
-    status1, o1 = buyer.order(symbol, iid, "BUY", 60, 10)     # reserves 600, rests (no sellers that low)
-    status2, o2 = buyer.order(symbol, iid, "BUY", 60, 10)     # would need another 600
+    # 5 @ 185 = 925, plus the worst-case 0.10% fee = 925.925 reserved; rests (nobody sells that low)
+    status1, o1 = buyer.order(symbol, iid, "BUY", 185, 5)
+    status2, o2 = buyer.order(symbol, iid, "BUY", 185, 5)     # would need another 925.925
     check(status1 == 201, "first order accepted")
     check(status2 == 400, f"second order refused: {o2.get('message') if o2 else status2}")
     p = buyer.portfolio()
-    check(num(p["reservedCash"]) == 600 and num(p["availableCash"]) == 400,
-          f"600 reserved, 400 available ({p['reservedCash']}, {p['availableCash']})")
+    check(num(p["reservedCash"]) == 925.925 and num(p["availableCash"]) == 574.075,
+          f"925.925 reserved (incl. fee), 574.075 available ({p['reservedCash']}, {p['availableCash']})")
+    check(get_order(o1["id"])["status"] == "EXECUTING", "the order is resting in the book")
 
     cancel(o1["id"])
     wait_status(o1["id"], {"CANCELLED"})
@@ -248,8 +255,8 @@ def scenario_cancel_finished(symbol, iid):
     print("\n== 5. cancelling a finished order is refused")
     seller = Trader("seller5", shares=1, symbol=symbol, instrument_id=iid, cost=100)
     buyer = Trader("buyer5", cash=1000)
-    seller.order(symbol, iid, "SELL", 150, 1)
-    _, buy = buyer.order(symbol, iid, "BUY", 150, 1)
+    seller.order(symbol, iid, "SELL", 195, 1)
+    _, buy = buyer.order(symbol, iid, "BUY", 195, 1)
     wait_status(buy["id"], {"FILLED"})
     status, body = cancel(buy["id"])
     check(status == 422, f"refused with 422: {body.get('message') if body else status}")
@@ -259,7 +266,7 @@ def scenario_market_remainder(symbol, iid):
     print("\n== 6. MARKET order larger than the book: remainder cancelled, reservation released")
     seller = Trader("seller6", shares=3, symbol=symbol, instrument_id=iid, cost=100)
     buyer = Trader("buyer6", cash=2000)
-    seller.order(symbol, iid, "SELL", 150, 3)
+    seller.order(symbol, iid, "SELL", 200, 3)    # last trade 195: within 5% MARKET protection (204.75)
 
     status, buy = buyer.order(symbol, iid, "BUY", None, 5, order_type="MARKET")
     check(status == 201, f"market order accepted ({status})")
@@ -268,8 +275,36 @@ def scenario_market_remainder(symbol, iid):
     check(num(buy["filledQuantity"]) == 3, f"3 of 5 filled (got {buy['filledQuantity']})")
 
     p = eventually(lambda: (lambda x: x if num(x["reservedCash"]) == 0 else None)(buyer.portfolio())) or buyer.portfolio()
-    check(num(p["cashBalance"]) == 1550, f"paid 3 x 150 = 450 (cash {p['cashBalance']})")
+    check(num(p["cashBalance"]) == 1399.4, f"paid 3 x 200 = 600 + 0.60 taker fee (cash {p['cashBalance']})")
     check(num(p["reservedCash"]) == 0, f"nothing left reserved (reserved {p['reservedCash']})")
+
+
+def scenario_market_rules(symbol, iid):
+    print("\n== 8. market rules: tick size, price band, lot size, MARKET protection (last trade 200)")
+    buyer = Trader("rules-buyer", cash=5000)
+
+    def rejected(order, why):
+        o = wait_status(order["id"], {"FAILED", "EXECUTING", "FILLED", "CANCELLED"})
+        reason = o.get("failureReason") or ""
+        check(o["status"] == "FAILED" and why in reason, f"{why!r}: {o['status']} - {reason}")
+
+    _, o = buyer.order(symbol, iid, "BUY", 199.995, 1)
+    rejected(o, "tick size")
+    _, o = buyer.order(symbol, iid, "BUY", 150, 1)              # 25% below the last trade
+    rejected(o, "more than 10%")
+    _, o = buyer.order(symbol, iid, "BUY", 199, 1.5)
+    rejected(o, "lot size")
+
+    # only offer 6% above the last trade: a MARKET buy may go at most 5% (210.00), so it can't fill
+    seller = Trader("rules-seller", shares=2, symbol=symbol, instrument_id=iid, cost=100)
+    _, ask = seller.order(symbol, iid, "SELL", 212, 2)
+    _, o = buyer.order(symbol, iid, "BUY", None, 1, order_type="MARKET")
+    rejected(o, "MARKET protection")
+    cancel(ask["id"])
+
+    p = eventually(lambda: (lambda x: x if num(x["reservedCash"]) == 0 else None)(buyer.portfolio())) or buyer.portfolio()
+    check(num(p["reservedCash"]) == 0 and num(p["cashBalance"]) == 5000,
+          f"rejected orders cost nothing and reserve nothing (cash {p['cashBalance']}, reserved {p['reservedCash']})")
 
 
 SIMULATOR = "http://localhost:8090"
@@ -320,7 +355,10 @@ def scenario_trade_live_market():
     p = eventually(lambda: (lambda x: x if num(x["reservedCash"]) == 0 else None)(trader.portfolio())) or trader.portfolio()
     check(trader.position("AAPL") is None, "round trip leaves no position")
     check(num(p["reservedCash"]) == 0, "no cash left reserved")
-    print(f"   round-trip realized P&L: {p['realizedPnl']} (paid the spread: buy {px}, sell {sell['executedPrice']})")
+    expected_fees = round((num(buy["totalValue"]) + num(sell["totalValue"])) * 0.001, 4)
+    check(abs(num(p["feesPaid"]) - expected_fees) < 0.01,
+          f"both MARKET orders paid the 0.10% taker fee: {p['feesPaid']} (expected ~{expected_fees})")
+    print(f"   round-trip realized P&L: {p['realizedPnl']} (spread + fees: buy {px}, sell {sell['executedPrice']}, fees {p['feesPaid']})")
 
 
 def main():
@@ -333,8 +371,9 @@ def main():
     scenario_partial_then_cancel(symbol, iid)
     scenario_no_double_spend(symbol, iid)
     scenario_no_naked_sell(symbol, iid)
-    scenario_cancel_finished(symbol, iid)   # leaves a trade at 150, which MARKET pricing uses
+    scenario_cancel_finished(symbol, iid)   # leaves a trade at 195, which MARKET pricing uses
     scenario_market_remainder(symbol, iid)
+    scenario_market_rules(symbol, iid)      # last trade is now 200
     if simulator_running():
         scenario_trade_live_market()
     else:
