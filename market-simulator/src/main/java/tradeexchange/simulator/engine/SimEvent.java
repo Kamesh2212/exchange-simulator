@@ -1,0 +1,28 @@
+package tradeexchange.simulator.engine;
+
+import tradeexchange.simulator.market.MarketView;
+
+import java.util.List;
+
+/** Inputs to the simulation, queued from FIX / Kafka threads and applied on the sim thread. */
+public sealed interface SimEvent permits SimEvent.Depth, SimEvent.TradePrint, SimEvent.Fill,
+        SimEvent.SessionReset, SimEvent.OrderDone {
+
+    /** Order-book snapshot from the exchange's {@code book.depth} feed. */
+    record Depth(String symbol, List<MarketView.Level> bids, List<MarketView.Level> asks) implements SimEvent {}
+
+    /** A trade printed on the exchange (anyone's, including real users'). */
+    record TradePrint(String symbol, double price, double quantity, int aggressorSign) implements SimEvent {}
+
+    /** One of our agents' orders was (partly) filled. */
+    record Fill(String orderId, double quantity, double price, double leaves) implements SimEvent {}
+
+    /**
+     * Our FIX session (re)connected. The exchange cancels a broker's orders when it
+     * disconnects (and forgets everything if it restarts), so nothing we had is still working.
+     */
+    record SessionReset() implements SimEvent {}
+
+    /** One of our agents' orders stopped working: cancelled, rejected or expired. */
+    record OrderDone(String orderId, boolean rejected, String reason) implements SimEvent {}
+}

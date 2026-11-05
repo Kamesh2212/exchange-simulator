@@ -34,6 +34,9 @@ eureka:
 
 market:
   price:
+    # trades: the price is the last trade on the exchange (needs market-simulator or users trading)
+    # mock:   random-walk prices, for running without the simulator
+    source: ${MARKET_PRICE_SOURCE:trades}
     ttl-seconds: 30
     symbols: AAPL,TSLA,GOOGL,MSFT,AMZN,BTC,ETH
     refresh-rate-ms: 60000

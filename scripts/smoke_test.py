@@ -11,6 +11,7 @@ book by earlier runs can never interfere. Scenarios:
   4. a seller cannot sell shares they don't have
   5. cancelling a finished order is refused
   6. a MARKET order larger than the book: remainder cancelled, reservation released
+  7. (if market-simulator is up) a user buys and sells AAPL against the simulated market
 
 Standard library only:  python scripts/smoke_test.py
 """
@@ -255,6 +256,41 @@ def scenario_market_remainder(symbol, iid):
     check(num(p["reservedCash"]) == 0, f"nothing left reserved (reserved {p['reservedCash']})")
 
 
+SIMULATOR = "http://localhost:8090"
+
+
+def simulator_running():
+    try:
+        with urllib.request.urlopen(f"{SIMULATOR}/api/simulator/status", timeout=3) as r:
+            s = json.loads(r.read())
+            return s.get("running") and s.get("connected")
+    except Exception:
+        return False
+
+
+def scenario_trade_live_market():
+    print("\n== 7. a user trades against the simulated market (AAPL)")
+    status, inst = call("GET", f"{INSTRUMENT}/api/instruments/symbol/AAPL")
+    check(status == 200, "AAPL is listed (by the simulator)")
+    iid = inst["id"]
+    trader = Trader("live-trader", cash=10000)
+
+    _, buy = trader.order("AAPL", iid, "BUY", None, 10, order_type="MARKET")
+    buy = wait_status(buy["id"], {"FILLED", "CANCELLED", "FAILED"})
+    check(buy["status"] == "FILLED", f"MARKET buy filled by simulated liquidity (got {buy['status']})")
+    px = num(buy["executedPrice"])
+    check(px > 0, f"bought 10 AAPL @ {px}")
+
+    _, sell = trader.order("AAPL", iid, "SELL", None, 10, order_type="MARKET")
+    sell = wait_status(sell["id"], {"FILLED", "CANCELLED", "FAILED"})
+    check(sell["status"] == "FILLED", f"MARKET sell filled (got {sell['status']})")
+
+    p = trader.portfolio()
+    check(trader.position("AAPL") is None, "round trip leaves no position")
+    check(num(p["reservedCash"]) == 0, "no cash left reserved")
+    print(f"   round-trip realized P&L: {p['realizedPnl']} (paid the spread: buy {px}, sell {sell['executedPrice']})")
+
+
 def main():
     print("== waiting for services")
     wait_for_stack()
@@ -267,6 +303,10 @@ def main():
     scenario_no_naked_sell(symbol, iid)
     scenario_cancel_finished(symbol, iid)   # leaves a trade at 150, which MARKET pricing uses
     scenario_market_remainder(symbol, iid)
+    if simulator_running():
+        scenario_trade_live_market()
+    else:
+        print("\n== 7. skipped: market-simulator not running")
 
     print("\nRESULT:", "PASS" if not FAILURES else f"FAIL ({len(FAILURES)} checks failed)")
     for f in FAILURES:

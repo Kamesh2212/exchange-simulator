@@ -21,6 +21,8 @@
         <disruptor.version>4.0.0</disruptor.version>
         <kafka.version>3.9.0</kafka.version>
         <spring-cloud.version>2024.0.0</spring-cloud.version>
+        <!-- lets Boot 3.4's Mockito/ByteBuddy mock classes on JDKs newer than it knows (e.g. 25) -->
+        <argLine>-Dnet.bytebuddy.experimental=true</argLine>
     </properties>
 
     <dependencyManagement>

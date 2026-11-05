@@ -23,14 +23,19 @@ import java.util.UUID;
 @Component
 public class OrderStatusPublisher {
 
-    // sends an ExecutionReport back to the broker for every order event
-    public void publish(MatchResult result, SessionID sessionId) {
+    /**
+     * Sends ExecutionReports for one processed order. The incoming order's reports go to
+     * {@code sessionId}; each resting (maker) order's fill goes to the session that placed
+     * it, looked up via {@code sessionOf} — the counterparty may be a different broker.
+     */
+    public void publish(MatchResult result, SessionID sessionId,
+                        java.util.function.Function<String, SessionID> sessionOf) {
         try {
             switch (result.getFinalStatus()) {
                 case ACCEPTED     -> sendAck(result, sessionId);
-                case FILLED       -> sendFills(result, sessionId);
+                case FILLED       -> sendFills(result, sessionId, sessionOf);
                 case PARTIAL_FILL -> {
-                    sendFills(result, sessionId);
+                    sendFills(result, sessionId, sessionOf);
                     if (result.isRemainderCancelled()) {
                         sendRemainderCancelled(result, sessionId);
                     }
@@ -67,14 +72,25 @@ public class OrderStatusPublisher {
 
     // two ExecutionReports per trade: one for the aggressor (taker) and one for the
     // resting order (maker), each with that order's own CumQty / LeavesQty / AvgPx.
-    private void sendFills(MatchResult result, SessionID sessionId)
+    private void sendFills(MatchResult result, SessionID takerSession,
+                           java.util.function.Function<String, SessionID> sessionOf)
             throws SessionNotFound {
 
         for (Trade trade : result.getTrades()) {
-            sendFill(trade, trade.getTaker(), sessionId);
-            // TODO: route by maker's session once multiple brokers can connect;
-            // today every order arrives over the same FIX session.
-            sendFill(trade, trade.getMaker(), sessionId);
+            sendFill(trade, trade.getTaker(), takerSession);
+
+            SessionID makerSession = sessionOf.apply(trade.getMakerOrderId());
+            if (makerSession == null) {
+                log.warn("No session known for maker order {} — fill report not sent", trade.getMakerOrderId());
+                continue;
+            }
+            try {
+                sendFill(trade, trade.getMaker(), makerSession);
+            } catch (SessionNotFound e) {
+                // maker's broker is disconnected; don't let it stop the taker's reports
+                log.error("Maker session {} unavailable for order {}: {}",
+                        makerSession, trade.getMakerOrderId(), e.getMessage());
+            }
         }
     }
 

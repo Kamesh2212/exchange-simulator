@@ -59,6 +59,10 @@ public class PriceLevel {
         return orders.isEmpty();
     }
 
+    public int getOrderCount() {
+        return orders.size();
+    }
+
     public BigDecimal getTotalQuantity() {
         return totalQuantity;
     }

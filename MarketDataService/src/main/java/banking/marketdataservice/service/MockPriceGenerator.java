@@ -57,6 +57,22 @@ public class MockPriceGenerator {
                 .build();
     }
 
+    /** The current base price as a quote with no movement (used before any trade has printed). */
+    public PriceResponse referencePrice(String symbol) {
+        BigDecimal base = basePrices.computeIfAbsent(symbol, k -> new BigDecimal("100.00"))
+                .setScale(2, RoundingMode.HALF_UP);
+        return PriceResponse.builder()
+                .symbol(symbol)
+                .price(base)
+                .open(base)
+                .high(base)
+                .low(base)
+                .volume(0L)
+                .changePercent(BigDecimal.ZERO)
+                .updatedAt(LocalDateTime.now())
+                .build();
+    }
+
     public void seedPrice(String symbol, BigDecimal referencePrice) {
         basePrices.put(symbol.toUpperCase(), referencePrice);
     }

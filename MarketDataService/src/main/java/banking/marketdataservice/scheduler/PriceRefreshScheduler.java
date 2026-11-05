@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 
 @Slf4j
 @Component
+// random-walk prices only in mock mode; in trades mode prices come from the exchange
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "market.price.source", havingValue = "mock")
 @EnableScheduling
 @RequiredArgsConstructor
 public class PriceRefreshScheduler {

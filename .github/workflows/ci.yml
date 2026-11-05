@@ -28,6 +28,7 @@ jobs:
           - ExchangeService
           - order-service
           - portfolio-service
+          - market-simulator
     defaults:
       run:
         working-directory: ${{ matrix.service }}
