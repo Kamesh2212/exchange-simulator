@@ -32,3 +32,24 @@ const candleSchema = new mongoose.Schema(
 candleSchema.index({ symbol: 1, interval: 1, time: 1 }, { unique: true });
 
 export const Candle = mongoose.model('Candle', candleSchema);
+
+// A finished backtest: run from the web UI (built-in strategy) or uploaded by the Python SDK.
+const backtestRunSchema = new mongoose.Schema(
+  {
+    userId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    source: { type: String, enum: ['web', 'sdk'], required: true },
+    strategy: String,                  // built-in key, or null for SDK uploads
+    params: mongoose.Schema.Types.Mixed,
+    symbol: String,
+    seed: Number,
+    ticks: Number,
+    metrics: mongoose.Schema.Types.Mixed, // as returned by market-simulator, incl. equityCurve
+    fills: Number,
+    logs: [String],
+  },
+  { timestamps: true },
+);
+backtestRunSchema.index({ userId: 1, createdAt: -1 });
+
+export const BacktestRun = mongoose.model('BacktestRun', backtestRunSchema);
