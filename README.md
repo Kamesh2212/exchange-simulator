@@ -82,6 +82,16 @@ placeholders.
   a random secret is generated at each start.
 - The Postgres password defaults to `exchange` for local use — set `POSTGRES_PASSWORD` in `.env`
   for anything else.
+- `EXCHANGE_WAIT_STRATEGY`: how the matching thread waits for orders — `blocking` (default, no
+  CPU when idle), `yielding`, or `busy-spin` (lowest latency, but pins a CPU core at 100%).
+
+### Database migrations
+
+Each service's schema lives in versioned **Flyway** migrations under
+`<service>/src/main/resources/db/migration` (`V1__baseline.sql`, `V2__...`). Hibernate only
+*validates* the schema against the entities (`ddl-auto: validate`). To change a table, add the
+next `V<n>__what_changed.sql`; it runs automatically on startup. Databases created before Flyway
+are baselined at V1 and migrated from there.
 
 ### Try it by hand
 
@@ -270,6 +280,14 @@ cd web/client && npm test                                        # UI: order-boo
 python scripts/smoke_test.py                                     # end to end, needs the stack running
 ```
 
+End to end, on **fresh databases** in an isolated Docker project (what CI runs on every push;
+stop your normal stack first — your data volumes aren't touched):
+
+```bash
+./scripts/e2e.sh          # build, start, wait for the market, run both smoke suites, tear down
+KEEP=1 ./scripts/e2e.sh   # ...and leave the test stack running to poke at
+```
+
 The unit tests need no infrastructure. (The default `*ApplicationTests` context-load tests
 expect a running database.)
 
@@ -289,8 +307,6 @@ expect a running database.)
   offered through the REST API yet.
 - A MARKET buy that moves more than 10% beyond the current price can cost more than was
   reserved (needs exchange-side price protection).
-- Schema changes rely on `ddl-auto: update` plus a small fix-up (`SchemaFixups`); move to
-  Flyway migrations.
 - No self-trade prevention.
 - Simulated traders have no cash limits (only position limits) — they are "the rest of the
   market". Right after big news, market makers can hit their limits and one side of the book

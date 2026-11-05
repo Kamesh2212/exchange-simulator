@@ -38,6 +38,16 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- schema migrations (src/main/resources/db/migration) -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
+
         <!-- the order books and matching logic (shared with market-simulator's backtests) -->
         <dependency>
             <groupId>com.exchange</groupId>

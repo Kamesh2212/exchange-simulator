@@ -9,8 +9,12 @@ spring:
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it matches
     show-sql: false
+  flyway:
+    # databases created before Flyway are marked as already at V1 (the baseline), then migrated
+    baseline-on-migrate: true
+    baseline-version: 1
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
@@ -28,6 +32,8 @@ spring:
 exchange:
   disruptor:
     ring-buffer-size: 65536
+    # blocking (default, idle = no CPU) | yielding | busy-spin (lowest latency, pins a core at 100%)
+    wait-strategy: ${EXCHANGE_WAIT_STRATEGY:blocking}
 
 management:
   endpoints:
