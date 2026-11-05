@@ -44,8 +44,15 @@ import java.util.regex.Pattern;
 @Service
 public class OrderServiceImpl implements OrderService {
 
-    // MARKET buys have no price limit: reserve the current price plus this headroom
+    // MARKET buys have no price limit: reserve the current price plus this headroom. The exchange
+    // never fills a MARKET order more than 5% beyond the last trade (MARKET protection), so 10%
+    // also covers a last price here that lags the exchange's a little.
     private static final BigDecimal MARKET_BUY_BUFFER = new BigDecimal("1.10");
+
+    // a BUY also reserves the most it could pay in fees (every fill at the taker rate), so a
+    // fill can never take the account below zero; the unused part is released as usual
+    @org.springframework.beans.factory.annotation.Value("${trading.fees.taker-rate:0.0010}")
+    private BigDecimal takerFeeRate = new BigDecimal("0.0010");
 
     private final OrderRepository orderRepository;
     private final InstrumentClient instrumentClient;
@@ -89,7 +96,9 @@ public class OrderServiceImpl implements OrderService {
             BigDecimal unitPrice = request.getOrderType() == OrderType.LIMIT
                     ? request.getPrice()
                     : marketDataClient.getPrice(symbol).getPrice().multiply(MARKET_BUY_BUFFER);
-            reservedCash = unitPrice.multiply(request.getQuantity()).setScale(4, RoundingMode.HALF_UP);
+            reservedCash = unitPrice.multiply(request.getQuantity())
+                    .multiply(BigDecimal.ONE.add(takerFeeRate))
+                    .setScale(4, RoundingMode.UP);
             BigDecimal amount = reservedCash;
             reserve(() -> portfolioClient.reserveCash(request.getUserId(), reserveKey, new CashRequest(amount)));
         } else {
@@ -212,6 +221,7 @@ public class OrderServiceImpl implements OrderService {
                 .remainingQuantity(order.getRemainingQuantity())
                 .executedPrice(order.getExecutedPrice())
                 .totalValue(order.getTotalValue())
+                .feesPaid(order.getFeesPaid())
                 .status(order.getStatus())
                 .failureReason(order.getFailureReason())
                 .createdAt(order.getCreatedAt())

@@ -80,8 +80,12 @@ class PortfolioServiceImplTest {
     }
 
     private static FillRequest fill(FillRequest.Side side, String qty, String px, String release) {
+        return fill(side, qty, px, release, null);
+    }
+
+    private static FillRequest fill(FillRequest.Side side, String qty, String px, String release, String fee) {
         return new FillRequest(side, AAPL_ID, "AAPL", new BigDecimal(qty), new BigDecimal(px),
-                release == null ? null : new BigDecimal(release));
+                release == null ? null : new BigDecimal(release), fee == null ? null : new BigDecimal(fee));
     }
 
     // ---------- cash reservations ----------
@@ -198,6 +202,42 @@ class PortfolioServiceImplTest {
         assertThatThrownBy(() -> service.applyFill(USER, fill(FillRequest.Side.SELL, "5", "100", null), null))
                 .isInstanceOf(InsufficientFundsException.class);
         verify(portfolios, never()).save(eq(portfolio));
+    }
+
+    // ---------- fees ----------
+
+    @Test
+    void buyFeeIsPaidFromCashAndBookedAsRealizedLoss() {
+        service.reserveCash(USER, new CashRequest(new BigDecimal("500.5")), null);   // 5 @ 100 + 0.10% fee
+
+        var r = service.applyFill(USER, fill(FillRequest.Side.BUY, "5", "100", "500.5", "0.5"), null);
+
+        assertThat(r.getCashBalance()).isEqualByComparingTo("499.5");   // 1000 - 500 - 0.5
+        assertThat(r.getReservedCash()).isEqualByComparingTo("0");
+        assertThat(r.getRealizedPnl()).isEqualByComparingTo("-0.5");
+        assertThat(r.getFeesPaid()).isEqualByComparingTo("0.5");
+        assertThat(store.get(0).getAverageCost()).isEqualByComparingTo("100");   // cost basis excludes fees
+    }
+
+    @Test
+    void sellFeeComesOffTheProceedsAndTheProfit() {
+        holding("10", "100");
+        service.reserveShares(USER, new SharesRequest("AAPL", new BigDecimal("10")), null);
+
+        var r = service.applyFill(USER, fill(FillRequest.Side.SELL, "10", "120", null, "0.24"), null);
+
+        assertThat(r.getCashBalance()).isEqualByComparingTo("2199.76");   // 1000 + 1200 - 0.24
+        assertThat(r.getRealizedPnl()).isEqualByComparingTo("199.76");
+        assertThat(r.getFeesPaid()).isEqualByComparingTo("0.24");
+    }
+
+    @Test
+    void retriedFillChargesTheFeeOnce() {
+        service.applyFill(USER, fill(FillRequest.Side.BUY, "1", "100", "0", "0.1"), "exec-f");
+        service.applyFill(USER, fill(FillRequest.Side.BUY, "1", "100", "0", "0.1"), "exec-f");
+
+        assertThat(portfolio.getFeesPaid()).isEqualByComparingTo("0.1");
+        assertThat(portfolio.getCashBalance()).isEqualByComparingTo("899.9");
     }
 
     // ---------- idempotency (callers retry until they succeed) ----------

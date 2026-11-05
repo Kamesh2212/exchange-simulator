@@ -21,4 +21,5 @@ public class FillRequest {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal releaseReservedCash;   // BUY only
+    private BigDecimal fee;                   // exchange fee for this fill (both sides)
 }

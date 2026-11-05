@@ -29,6 +29,7 @@ public class OrderResponse {
     private BigDecimal remainingQuantity;
     private BigDecimal executedPrice;
     private BigDecimal totalValue;
+    private BigDecimal feesPaid;
     private OrderStatus status;
     private String failureReason;
     private LocalDateTime createdAt;

@@ -87,6 +87,12 @@ public class Order {
     @Column(precision = 19, scale = 4)
     private BigDecimal totalValue;
 
+    // sum of the exchange fees charged on this order's fills
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal feesPaid = BigDecimal.ZERO;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private OrderStatus status;

@@ -16,6 +16,11 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
 
+trading:
+  fees:
+    # must match the exchange's taker rate: a BUY reserves its worst-case fee up front
+    taker-rate: ${TAKER_FEE_RATE:0.0010}
+
 fix:
   config:
     path: classpath:fix-client.cfg

@@ -44,6 +44,12 @@ public class Portfolio {
     @Builder.Default
     private BigDecimal realizedPnl = BigDecimal.ZERO;
 
+    // total exchange fees paid (already included in cashBalance and realizedPnl)
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal feesPaid = BigDecimal.ZERO;
+
     @Column(nullable = false)
     @Builder.Default
     private String currency = "GBP";
