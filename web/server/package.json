@@ -1,6 +1,6 @@
 {
   "name": "exchange-web-server",
-  "version": "0.1.0",
+  "version": "0.5.2",
   "private": true,
   "description": "Express gateway for the exchange simulator UI: accounts, REST proxy to the Java services, live market data over WebSocket",
   "type": "module",

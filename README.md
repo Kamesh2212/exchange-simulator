@@ -316,5 +316,13 @@ expect a running database.)
 - Live strategies poll market data and their account (no streaming in the SDK yet), and see
   each order's fills aggregated between polls.
 - Order books are in memory only — they are empty after an exchange-service restart.
-- Next: a deterministic simulation harness (simulated clock, market-maker/noise agents,
-  strategy API, P&L report) and a MERN web UI for placing orders and watching P&L live.
+- Next: Phase 4 (fees and order rules, circuit breakers and auctions, STOP orders), then v1.0.0 —
+  see [CHANGELOG.md](CHANGELOG.md).
+
+## Versioning
+
+Versions are `MAJOR.MINOR.PATCH`: MAJOR for big functionality / milestones, MINOR for new
+features, PATCH for bug fixes and small changes. The current version is in [`VERSION`](VERSION),
+every release is a git tag `vX.Y.Z` on `main`, and [CHANGELOG.md](CHANGELOG.md) lists what each
+one changed. A release bumps `VERSION`, `web/server` and `web/client` `package.json`, and the
+SDK's `pyproject.toml` / `__version__` together. (The Maven modules stay at `0.0.1-SNAPSHOT`.)
