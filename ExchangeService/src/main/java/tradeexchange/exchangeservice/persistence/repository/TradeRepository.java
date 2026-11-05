@@ -12,6 +12,9 @@ public interface TradeRepository extends JpaRepository<TradeEntity, String> {
 
     List<TradeEntity> findByInstrumentId(String instrumentId);
 
+    @org.springframework.data.jpa.repository.Query("select coalesce(max(t.sequenceNumber), 0) from TradeEntity t")
+    long maxSequenceNumber();
+
     List<TradeEntity> findByTakerClientIdOrMakerClientId(
             String takerClientId, String makerClientId);
 

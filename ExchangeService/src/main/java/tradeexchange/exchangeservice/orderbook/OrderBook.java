@@ -87,6 +87,15 @@ public class OrderBook {
         return new ArrayList<>(bids.values());  // if bids is a TreeMap with reverseOrder()
     }
 
+    /** Top {@code depth} levels per side: bids best (highest) first, asks best (lowest) first. */
+    public List<PriceLevel> topBids(int depth) {
+        return bids.values().stream().limit(depth).toList();
+    }
+
+    public List<PriceLevel> topAsks(int depth) {
+        return asks.values().stream().limit(depth).toList();
+    }
+
     public OrderBookEntry getEntry(String orderId) {
         return orderIndex.get(orderId);
     }

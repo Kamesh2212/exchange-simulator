@@ -128,7 +128,10 @@ public class FixOrderGateway implements Application {
     }
 
     @Override public void onLogout(SessionID sessionId) {
-        System.out.println("Broker disconnected: " + sessionId.getTargetCompID());
+        System.out.println("Broker disconnected: " + sessionId.getTargetCompID()
+                + " — cancelling its resting orders");
+        // cancel-on-disconnect: goes through the ring buffer so it is ordered with all other events
+        producer.publish(new OrderRequest(), EventType.SESSION_LOGOUT, sessionId);
     }
 
     @Override public void toAdmin(Message message, SessionID sessionId) { }

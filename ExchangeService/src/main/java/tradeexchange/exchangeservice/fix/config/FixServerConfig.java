@@ -12,13 +12,26 @@ import java.io.IOException;
 public class FixServerConfig {
 
     private final FixOrderGateway fixOrderGateway;
+    private final tradeexchange.exchangeservice.persistence.repository.TradeRepository tradeRepository;
+    private final tradeexchange.exchangeservice.domain.SequenceNumberGenerator sequences;
 
-    public FixServerConfig(FixOrderGateway fixOrderGateway) {
+    public FixServerConfig(FixOrderGateway fixOrderGateway,
+                           tradeexchange.exchangeservice.persistence.repository.TradeRepository tradeRepository,
+                           tradeexchange.exchangeservice.domain.SequenceNumberGenerator sequences) {
         this.fixOrderGateway = fixOrderGateway;
+        this.tradeRepository = tradeRepository;
+        this.sequences = sequences;
     }
 
     @Bean
     public Acceptor fixAcceptor() throws ConfigError, IOException {
+        // trade sequence numbers are unique in the database: continue after the last stored one
+        // BEFORE accepting brokers, so no trade can be numbered from 1 again after a restart
+        long lastTrade = tradeRepository.maxSequenceNumber();
+        sequences.resumeTradeSequenceFrom(lastTrade);
+        org.slf4j.LoggerFactory.getLogger(FixServerConfig.class)
+                .info("Trade sequence resumes after {}", lastTrade);
+
         ClassPathResource resource = new ClassPathResource("quickfixj-server.cfg");
         SessionSettings settings = new SessionSettings(resource.getInputStream());
         MessageStoreFactory storeFactory = new FileStoreFactory(settings);
