@@ -11,6 +11,7 @@ import tradeexchange.exchangeservice.matching.MatchingEngine;
 import tradeexchange.exchangeservice.orderbook.OrderBook;
 import tradeexchange.exchangeservice.orderbook.OrderBookManager;
 import tradeexchange.exchangeservice.orderbook.PriceLevel;
+import tradeexchange.exchangeservice.rules.MarketRules;
 import tradeexchange.simulator.engine.EventInbox;
 import tradeexchange.simulator.engine.OrderGateway;
 import tradeexchange.simulator.engine.SimEvent;
@@ -29,6 +30,9 @@ import java.util.function.Consumer;
  * exchange, so they run unchanged. Their fills, cancels and the public feed (book + trades)
  * go to their {@link EventInbox} and are seen on the next tick, exactly as in the live system.
  * Orders placed by the strategy are reported straight back to the strategy.
+ *
+ * The engine applies the same {@link MarketRules} as the live exchange (fees, tick and lot
+ * sizes, price bands, MARKET protection), so a backtest pays what live trading would.
  */
 public class LocalExchange implements OrderGateway {
 
@@ -49,7 +53,7 @@ public class LocalExchange implements OrderGateway {
         }
     }
 
-    private final MatchingEngine engine = new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator());
+    private final MatchingEngine engine;
     private final EventInbox agentInbox;
     private final Consumer<SimEvent> strategyEvents;
     private final Set<String> strategyOrders = new HashSet<>();
@@ -57,6 +61,11 @@ public class LocalExchange implements OrderGateway {
     private long tradeCount;
 
     public LocalExchange(EventInbox agentInbox, Consumer<SimEvent> strategyEvents) {
+        this(agentInbox, strategyEvents, MarketRules.DEFAULT);
+    }
+
+    public LocalExchange(EventInbox agentInbox, Consumer<SimEvent> strategyEvents, MarketRules rules) {
+        this.engine = new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator(), rules);
         this.agentInbox = agentInbox;
         this.strategyEvents = strategyEvents;
     }
@@ -116,9 +125,10 @@ public class LocalExchange implements OrderGateway {
         return true;
     }
 
-    /** One side of a trade: this fill's quantity and price, plus what is left of the order. */
+    /** One side of a trade: this fill's quantity, price and fee, plus what is left of the order. */
     private void report(Trade.FillState f, double quantity, double price) {
-        route(f.orderId(), new SimEvent.Fill(f.orderId(), quantity, price, f.leavesQty().doubleValue()));
+        route(f.orderId(), new SimEvent.Fill(f.orderId(), quantity, price, f.leavesQty().doubleValue(),
+                f.fee().doubleValue()));
     }
 
     private void done(String orderId, boolean rejected, String reason) {
@@ -156,6 +166,10 @@ public class LocalExchange implements OrderGateway {
 
     public Quote quote(String symbol) {
         return quotes.getOrDefault(symbol, new Quote(List.of(), List.of(), Double.NaN));
+    }
+
+    public MarketRules rules() {
+        return engine.getRules();
     }
 
     public long tradeCount() {

@@ -32,6 +32,11 @@ def _num(v: Optional[float], suffix: str = "") -> str:
     return "—" if v is None else f"{v:.2f}{suffix}"
 
 
+def _fees(v: Optional[float]) -> str:
+    # results from before the exchange charged fees have no figure
+    return "none (pre-fees)" if v is None else f"{v:,.2f}"
+
+
 def format_report(m: Dict[str, Any], seed: Optional[int] = None) -> str:
     curve = [p["equity"] for p in m.get("equityCurve", [])]
     buy_hold = m.get("buyAndHoldReturnPct") or {}
@@ -51,6 +56,7 @@ def format_report(m: Dict[str, Any], seed: Optional[int] = None) -> str:
         f"  Total P&L         {_signed(m['totalPnl']):>14}   {_signed(m['totalReturnPct'], '%')}",
         f"    realized        {_signed(m['realizedPnl']):>14}",
         f"    unrealized      {_signed(m['unrealizedPnl']):>14}",
+        f"  Fees paid         {_fees(m.get('feesPaid')):>14}",
         f"  Max drawdown      {_num(m['maxDrawdownPct'], '%'):>14}",
         f"  Sharpe (ann.)     {sharpe:>14}",
         f"  Volatility (ann.) {vol:>14}",

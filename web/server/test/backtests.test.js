@@ -177,6 +177,12 @@ test('upload: keeps known fields only and bounds sizes', () => {
   assert.equal(value.fills, 12);
 });
 
+test('upload: keeps feesPaid; results from before fees have none', () => {
+  assert.equal(validateUpload({ name: 'x', metrics: { ...goodMetrics, feesPaid: 12.5 } }).value.metrics.feesPaid, 12.5);
+  assert.equal(validateUpload({ name: 'x', metrics: goodMetrics }).value.metrics.feesPaid, null);
+  assert.ok(validateUpload({ name: 'x', metrics: { ...goodMetrics, feesPaid: 'some' } }).error);
+});
+
 test('upload: rejects bad shapes', () => {
   assert.ok(validateUpload({ name: '', metrics: goodMetrics }).error);
   assert.ok(validateUpload({ name: 'x', metrics: { ...goodMetrics, totalPnl: 'lots' } }).error);

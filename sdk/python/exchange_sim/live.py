@@ -83,6 +83,7 @@ def _refresh(http: Http, ctx: Context, symbols: List[str], filled: Dict[str, flo
     ctx.available_cash = p["availableCash"]
     ctx.equity = p["totalPortfolioValue"]
     ctx.realized_pnl = p["realizedPnl"]
+    ctx.fees_paid = p.get("feesPaid", 0.0)
     ctx._positions = {x["symbol"]: x["quantity"] for x in p["positions"]}
     ctx._avg_cost = {x["symbol"]: x["averageCost"] for x in p["positions"]}
 

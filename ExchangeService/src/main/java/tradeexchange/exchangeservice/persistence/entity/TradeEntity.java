@@ -50,8 +50,20 @@ public class TradeEntity {
     @Column(name = "executed_at", nullable = false)
     private Instant executedAt;
 
+    @Column(name = "taker_fee", nullable = false, precision = 19, scale = 4)
+    private BigDecimal takerFee = BigDecimal.ZERO;
+
+    @Column(name = "maker_fee", nullable = false, precision = 19, scale = 4)
+    private BigDecimal makerFee = BigDecimal.ZERO;
+
     // JPA requires no-arg constructor
     public TradeEntity() {}
+
+    public BigDecimal getTakerFee() { return takerFee; }
+    public void setTakerFee(BigDecimal takerFee) { this.takerFee = takerFee; }
+
+    public BigDecimal getMakerFee() { return makerFee; }
+    public void setMakerFee(BigDecimal makerFee) { this.makerFee = makerFee; }
 
     // getters and setters
     public String getTradeId() { return tradeId; }

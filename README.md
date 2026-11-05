@@ -249,7 +249,7 @@ and a broker that disconnects has its resting orders cancelled (cancel-on-discon
 ```
 
 - **Reservations:** placing a BUY reserves `limit price x quantity` of cash (MARKET: current
-  price + 10%); a SELL reserves the shares. Reserved funds can't be used by another order or
+  price + 10%), plus the worst-case 0.10% taker fee; a SELL reserves the shares. Reserved funds can't be used by another order or
   withdrawn, so an account can never over-commit. Portfolios show `cashBalance`,
   `reservedCash`, `availableCash`, and per position `reservedQuantity` / `availableQuantity`.
 - **Fills** settle one by one as they arrive (cash, shares, average cost, realized P&L).
@@ -265,6 +265,26 @@ and a broker that disconnects has its resting orders cancelled (cancel-on-discon
   and has no orders at all after a restart. When order-service (re)connects it cancels the
   orders it had working before, with the reason shown on the order, and returns their reserved
   cash / shares. Orders placed after the reconnect are untouched.
+
+## Market rules and fees
+
+The matching engine (matching-core) applies the market's rules itself, so the live exchange
+and backtests always follow exactly the same ones. Rejected orders show the reason on the order.
+
+| Rule | Default | What happens |
+|---|---|---|
+| **Fees** | maker 0.02%, taker 0.10% of the fill's value | An order that rests in the book and is traded against (maker) pays less than the order that trades immediately (taker). Charged on every fill, sent with the fill (FIX `Commission`, tag 12), paid from cash and booked against realized P&L. Shown per order, as "fees paid" on the portfolio and in every backtest. |
+| **Tick size** | 0.01 | Prices must be whole pennies; e.g. 189.355 is rejected. |
+| **Lot size** | 1 share | Quantities must be whole lots. |
+| **Price band** | ±10% from the last trade | A limit price further away is rejected as a likely typo. No band before an instrument's first trade. |
+| **MARKET protection** | 5% | A MARKET order never fills more than 5% beyond the last trade (the best opposite price if there's been no trade yet); the rest is cancelled. This also guarantees a MARKET buy never costs more than the cash reserved for it. |
+
+Change them with environment variables (exchange `exchange.rules.*` in the config repo):
+`MAKER_FEE_RATE`, `TAKER_FEE_RATE` (also used by order-service for reservations), `TICK_SIZE`,
+`LOT_SIZE`, `PRICE_BAND`, `MARKET_PROTECTION`; set a size, band or protection to `0` to switch it
+off. Backtests use the defaults; `"fees": false` when creating one (SDK: `fees=False`, CLI:
+`--no-fees`) runs without fees for comparison. Backtests saved before fees existed are marked
+**before fees** on the Backtests page.
 
 ## Tests
 
@@ -305,8 +325,6 @@ expect a running database.)
 - STOP / STOP_LIMIT orders are not implemented in the engine yet.
 - order-service only exposes LIMIT and MARKET; IOC / FOK exist in the engine but aren't
   offered through the REST API yet.
-- A MARKET buy that moves more than 10% beyond the current price can cost more than was
-  reserved (needs exchange-side price protection).
 - No self-trade prevention.
 - Simulated traders have no cash limits (only position limits) — they are "the rest of the
   market". Right after big news, market makers can hit their limits and one side of the book

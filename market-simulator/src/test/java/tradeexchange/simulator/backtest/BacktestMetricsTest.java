@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BacktestMetricsTest {
 
     private static BacktestMetrics of(double... equity) {
-        return BacktestMetrics.compute(equity[0], equity, equity.length - 1, 1, 0, 0, 0, 0, 0, Map.of());
+        return BacktestMetrics.compute(equity[0], equity, equity.length - 1, 1, 0, 0, 0, 0, 0, 0, Map.of());
     }
 
     @Test
@@ -42,7 +42,7 @@ class BacktestMetricsTest {
 
     @Test
     void winRateComesFromClosingSells() {
-        BacktestMetrics m = BacktestMetrics.compute(100, new double[]{100, 101}, 1, 1, 5, 0, 10, 3, 1, Map.of());
+        BacktestMetrics m = BacktestMetrics.compute(100, new double[]{100, 101}, 1, 1, 5, 0, 0, 10, 3, 1, Map.of());
         assertThat(m.winRatePct()).isEqualTo(75);
         BacktestMetrics none = of(100, 100);
         assertThat(none.winRatePct()).isNull();

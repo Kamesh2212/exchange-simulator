@@ -44,8 +44,9 @@ export function Portfolio() {
         <Card
           label="Realized P&L"
           value={fmtSignedMoney(p.realizedPnl)}
-          sub="locked in by selling"
+          sub={`locked in by selling, after ${fmtMoney(p.feesPaid ?? 0)} fees`}
           className={tone(p.realizedPnl)}
+          hint="Profit or loss on shares you have sold, minus every exchange fee you have paid"
         />
         <Card
           label="Unrealized P&L"

@@ -146,6 +146,53 @@ class OrderSettlementServiceTest {
         assertThat(order.getStatus()).isEqualTo(OrderStatus.PENDING_CANCEL);
     }
 
+    // ---------------------------------------------------------------- fees
+
+    @Test
+    void feeIsRecordedPerFillTotalledOnTheOrderAndSentToPortfolio() {
+        given(OrderSide.BUY, "10", "100", "1001");   // 1000 + worst-case 0.10% taker fee
+        settlement.onFill(order.getId(), "E1", new BigDecimal("4"), new BigDecimal("100"), new BigDecimal("0.40"));
+        settlement.onFill(order.getId(), "E2", new BigDecimal("6"), new BigDecimal("100"), new BigDecimal("0.12"));
+
+        assertThat(execStore.get("E1").getFee()).isEqualByComparingTo("0.40");
+        assertThat(execStore.get("E2").getFee()).isEqualByComparingTo("0.12");
+        assertThat(order.getFeesPaid()).isEqualByComparingTo("0.52");
+
+        ArgumentCaptor<FillRequest> sent = ArgumentCaptor.forClass(FillRequest.class);
+        verify(portfolio, times(2)).applyFill(eq(USER), anyString(), sent.capture());
+        assertThat(sent.getAllValues()).extracting(FillRequest::getFee)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("0.40"), new BigDecimal("0.12"));
+        // the whole reservation, fee buffer included, is consumed by the two fills
+        assertThat(sent.getAllValues().get(0).getReleaseReservedCash()).isEqualByComparingTo("400.4");
+        assertThat(sent.getAllValues().get(1).getReleaseReservedCash()).isEqualByComparingTo("600.6");
+    }
+
+    @Test
+    void retriedFillResendsTheSameFee() {
+        given(OrderSide.SELL, "5", "100", null);
+        doThrow(new RuntimeException("down")).doReturn(null)
+                .when(portfolio).applyFill(any(), anyString(), any());
+
+        settlement.onFill(order.getId(), "E1", new BigDecimal("5"), new BigDecimal("100"), new BigDecimal("0.1"));
+        settlement.retryPending();
+
+        ArgumentCaptor<FillRequest> sent = ArgumentCaptor.forClass(FillRequest.class);
+        verify(portfolio, times(2)).applyFill(eq(USER), eq("E1"), sent.capture());
+        assertThat(sent.getAllValues()).allSatisfy(f -> assertThat(f.getFee()).isEqualByComparingTo("0.1"));
+        assertThat(execStore.get("E1").isSettled()).isTrue();
+    }
+
+    @Test
+    void fillWithoutAFeeChargesNothing() {
+        given(OrderSide.BUY, "10", "100", "1000");
+        fill("E1", "10", "100");
+        assertThat(order.getFeesPaid()).isZero();
+        ArgumentCaptor<FillRequest> sent = ArgumentCaptor.forClass(FillRequest.class);
+        verify(portfolio).applyFill(eq(USER), eq("E1"), sent.capture());
+        assertThat(sent.getValue().getFee()).isZero();
+    }
+
     // ---------------------------------------------------------------- reliability: portfolio down
 
     @Test

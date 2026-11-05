@@ -5,7 +5,7 @@ export const DURATIONS = { 900: 3_600, 3600: 14_400, 14400: 57_600 }; // seconds
 const MAX_UPLOAD_CURVE = 1000;
 const NUMBER_FIELDS = [
   'startingCash', 'finalEquity', 'totalPnl', 'totalReturnPct', 'maxDrawdownPct', 'sharpe',
-  'annualVolatilityPct', 'realizedPnl', 'unrealizedPnl', 'fills', 'winningSells', 'losingSells',
+  'annualVolatilityPct', 'realizedPnl', 'unrealizedPnl', 'feesPaid', 'fills', 'winningSells', 'losingSells',
   'winRatePct', 'ticks', 'simulatedMinutes',
 ];
 

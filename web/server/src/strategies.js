@@ -20,7 +20,8 @@ export const STRATEGIES = {
       onTick(ctx, symbol) {
         const m = ctx.market(symbol);
         if (ctx.openOrders.length || !m.ask) return;
-        const qty = Math.floor((ctx.availableCash * 0.98) / (m.ask * 1.1)); // market buys reserve +10%
+        // market buys reserve price + 10%, plus the 0.10% taker fee
+        const qty = Math.floor((ctx.availableCash * 0.98) / (m.ask * 1.1 * 1.001));
         if (qty * m.ask >= ctx.equity * 0.02) ctx.buy(symbol, qty);     // stop once ~all invested
       },
     }),

@@ -2,6 +2,7 @@ package tradeexchange.simulator.backtest;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import tradeexchange.exchangeservice.rules.MarketRules;
 import tradeexchange.simulator.config.SimulatorProperties;
 
 import java.util.Map;
@@ -18,7 +19,11 @@ public class BacktestService {
     static final int MAX_TICKS = 400_000;          // ~28 simulated hours at 250 ms
     static final long IDLE_EXPIRY_MS = 15 * 60_000;
 
-    public record CreateRequest(Integer ticks, Integer warmupTicks, Long seed, Double startingCash) {}
+    /** @param fees false runs the market without exchange fees (to compare with fee-free results) */
+    public record CreateRequest(Integer ticks, Integer warmupTicks, Long seed, Double startingCash, Boolean fees) {}
+
+    static final MarketRules NO_FEES = new MarketRules(MarketRules.DEFAULT.tickSize(), MarketRules.DEFAULT.lotSize(),
+            MarketRules.DEFAULT.priceBand(), MarketRules.DEFAULT.marketProtection(), null, null);
 
     private final SimulatorProperties props;
     private final Map<String, BacktestSession> sessions = new ConcurrentHashMap<>();
@@ -41,7 +46,8 @@ public class BacktestService {
         long seed = req.seed() != null ? req.seed() : ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
 
         String id = UUID.randomUUID().toString();
-        BacktestSession s = new BacktestSession(id, props, seed, ticks, warmup, cash);
+        MarketRules rules = Boolean.FALSE.equals(req.fees()) ? NO_FEES : MarketRules.DEFAULT;
+        BacktestSession s = new BacktestSession(id, props, seed, ticks, warmup, cash, rules);
         sessions.put(id, s);
         log.info("Backtest {} created: {} ticks, seed {}", id, ticks, seed);
         return s;

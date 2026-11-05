@@ -14,8 +14,8 @@ public sealed interface SimEvent permits SimEvent.Depth, SimEvent.TradePrint, Si
     /** A trade printed on the exchange (anyone's, including real users'). */
     record TradePrint(String symbol, double price, double quantity, int aggressorSign) implements SimEvent {}
 
-    /** One of our agents' orders was (partly) filled. */
-    record Fill(String orderId, double quantity, double price, double leaves) implements SimEvent {}
+    /** One of our orders was (partly) filled; {@code fee} is the exchange fee it paid for this fill. */
+    record Fill(String orderId, double quantity, double price, double leaves, double fee) implements SimEvent {}
 
     /**
      * Our FIX session (re)connected. The exchange cancels a broker's orders when it

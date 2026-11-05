@@ -35,7 +35,8 @@ export interface Portfolio {
   cashBalance: number;
   reservedCash: number;
   availableCash: number;
-  realizedPnl: number;
+  realizedPnl: number; // after fees
+  feesPaid: number;
   totalMarketValue: number;
   totalUnrealizedPnl: number;
   totalPortfolioValue: number;
@@ -56,6 +57,7 @@ export interface Order {
   remainingQuantity: number;
   executedPrice: number | null;
   totalValue: number | null;
+  feesPaid: number;
   status: OrderStatus;
   failureReason: string | null;
   createdAt: string;
@@ -166,6 +168,8 @@ export interface BacktestMetrics {
   annualVolatilityPct: number | null;
   realizedPnl: number;
   unrealizedPnl: number;
+  /** Total exchange fees; missing (null) on runs saved before fees existed. */
+  feesPaid?: number | null;
   fills: number;
   winningSells: number;
   losingSells: number;

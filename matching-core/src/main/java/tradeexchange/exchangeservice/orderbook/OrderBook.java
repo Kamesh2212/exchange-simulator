@@ -13,6 +13,10 @@ public class OrderBook {
     private final TreeMap<BigDecimal, PriceLevel> asks;
     private final HashMap<String, OrderBookEntry> orderIndex;
 
+    // price of the most recent trade in this instrument (null until it first trades);
+    // the reference for price bands and MARKET order protection
+    private BigDecimal lastTradePrice;
+
     public OrderBook(String instrumentId) {
         this.instrumentId = instrumentId;
         this.bids = new TreeMap<>(Comparator.reverseOrder());
@@ -109,5 +113,13 @@ public class OrderBook {
 
     public String getInstrumentId() {
         return instrumentId;
+    }
+
+    public BigDecimal getLastTradePrice() {
+        return lastTradePrice;
+    }
+
+    public void setLastTradePrice(BigDecimal lastTradePrice) {
+        this.lastTradePrice = lastTradePrice;
     }
 }

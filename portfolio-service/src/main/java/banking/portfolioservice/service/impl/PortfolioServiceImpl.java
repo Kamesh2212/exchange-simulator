@@ -198,6 +198,14 @@ public class PortfolioServiceImpl implements PortfolioService {
             portfolio.setRealizedPnl(portfolio.getRealizedPnl().add(pnl));
         }
 
+        // exchange fee: real money out, so it reduces cash and realized P&L on both sides
+        BigDecimal fee = fill.getFee() == null ? BigDecimal.ZERO : fill.getFee().setScale(SCALE, RoundingMode.HALF_UP);
+        if (fee.signum() > 0) {
+            portfolio.setCashBalance(portfolio.getCashBalance().subtract(fee));
+            portfolio.setRealizedPnl(portfolio.getRealizedPnl().subtract(fee));
+            portfolio.setFeesPaid(portfolio.getFeesPaid().add(fee));
+        }
+
         return toResponse(portfolioRepository.save(portfolio));
     }
 
@@ -340,6 +348,7 @@ public class PortfolioServiceImpl implements PortfolioService {
                 .reservedCash(portfolio.getReservedCash())
                 .availableCash(availableCash(portfolio))
                 .realizedPnl(portfolio.getRealizedPnl())
+                .feesPaid(portfolio.getFeesPaid())
                 .currency(portfolio.getCurrency())
                 .totalMarketValue(totalMarketValue)
                 .totalUnrealizedPnl(totalPnl)

@@ -35,7 +35,7 @@ public class BacktestController {
 
     @PostMapping
     public ResponseEntity<Created> create(@RequestBody(required = false) BacktestService.CreateRequest req) {
-        BacktestSession s = service.create(req == null ? new BacktestService.CreateRequest(null, null, null, null) : req);
+        BacktestSession s = service.create(req == null ? new BacktestService.CreateRequest(null, null, null, null, null) : req);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new Created(s.id(), s.seed(), s.totalTicks(), s.peek()));
     }

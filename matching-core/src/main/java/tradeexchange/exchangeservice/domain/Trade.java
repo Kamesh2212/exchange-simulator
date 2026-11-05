@@ -11,10 +11,12 @@ public class Trade {
 
     /**
      * State of one side's order immediately after this fill — what an
-     * ExecutionReport for that order needs (CumQty, LeavesQty, AvgPx).
+     * ExecutionReport for that order needs (CumQty, LeavesQty, AvgPx), plus the fee this
+     * order pays for this fill (maker or taker rate; zero when the market has no fees).
      */
     public record FillState(String orderId, String clientId, OrderSide side,
-                            BigDecimal cumQty, BigDecimal leavesQty, BigDecimal avgPx) {
+                            BigDecimal cumQty, BigDecimal leavesQty, BigDecimal avgPx,
+                            BigDecimal fee) {
         public boolean isFullyFilled() {
             return leavesQty.signum() == 0;
         }

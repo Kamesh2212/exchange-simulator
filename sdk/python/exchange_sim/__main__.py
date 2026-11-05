@@ -48,6 +48,7 @@ def main(argv=None) -> None:
     b.add_argument("--ticks", type=int, default=14_400, help="1 tick = 0.25s; 14400 = one simulated hour")
     b.add_argument("--seed", type=int)
     b.add_argument("--cash", type=float, default=100_000)
+    b.add_argument("--no-fees", action="store_true", help="run without exchange fees, for comparison")
     b.add_argument("--url", default=BACKTEST_URL)
     b.add_argument("--upload", action="store_true", help="save the result to your account (web app Backtests page)")
     b.add_argument("--user", help="web app username, for --upload")
@@ -66,7 +67,8 @@ def main(argv=None) -> None:
     if args.mode == "backtest":
         if args.upload and not args.user:
             sys.exit("--upload needs --user")
-        result = run_backtest(strategy, ticks=args.ticks, seed=args.seed, starting_cash=args.cash, url=args.url)
+        result = run_backtest(strategy, ticks=args.ticks, seed=args.seed, starting_cash=args.cash, url=args.url,
+                              fees=not args.no_fees)
         for line in result.logs[-10:]:
             print("  " + line)
         if args.upload:

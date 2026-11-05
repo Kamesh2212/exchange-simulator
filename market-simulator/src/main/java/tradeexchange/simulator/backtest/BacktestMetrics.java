@@ -10,6 +10,7 @@ import java.util.Map;
  * Returns are measured on equity sampled once per simulated minute. Sharpe and volatility are
  * annualised assuming 252 trading days of 390 minutes (a US equity session), with a zero
  * risk-free rate — enough to compare strategies with each other, not a promise about reality.
+ * Realized P&L and equity are after exchange fees; {@code feesPaid} is their total.
  */
 public record BacktestMetrics(
         double startingCash,
@@ -21,6 +22,7 @@ public record BacktestMetrics(
         Double annualVolatilityPct,
         double realizedPnl,
         double unrealizedPnl,
+        double feesPaid,
         long fills,
         int winningSells,
         int losingSells,
@@ -41,7 +43,7 @@ public record BacktestMetrics(
      * @param ticksPerMinute simulated ticks in one minute (60_000 / tick length in ms)
      */
     public static BacktestMetrics compute(double startingCash, double[] equity, int ticks, double ticksPerMinute,
-                                          double realizedPnl, double unrealizedPnl, long fills,
+                                          double realizedPnl, double unrealizedPnl, double feesPaid, long fills,
                                           int winningSells, int losingSells, Map<String, Double> buyAndHold) {
         double end = equity[ticks];
 
@@ -81,6 +83,7 @@ public record BacktestMetrics(
                 vol,
                 round(realizedPnl),
                 round(unrealizedPnl),
+                round(feesPaid),
                 fills,
                 winningSells,
                 losingSells,

@@ -14,7 +14,8 @@ class BuyAndHold(Strategy):
         m = ctx.market("AAPL")
         if ctx.open_orders or not m.ask:
             return
-        qty = int(ctx.available_cash * 0.98 / (m.ask * 1.1))  # MARKET buys reserve price + 10%
+        # MARKET buys reserve price + 10%, plus the 0.10% taker fee
+        qty = int(ctx.available_cash * 0.98 / (m.ask * 1.1 * 1.001))
         if qty * m.ask >= ctx.equity * 0.02:                    # stop once ~all invested
             ctx.buy("AAPL", qty)
             ctx.log(f"buying {qty} AAPL at market (ask {m.ask:.2f})")

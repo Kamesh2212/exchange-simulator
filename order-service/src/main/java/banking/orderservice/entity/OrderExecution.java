@@ -38,6 +38,12 @@ public class OrderExecution {
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal price;
 
+    // exchange fee for this fill (FIX Commission); charged to the portfolio with the fill
+    @Column(nullable = false, precision = 19, scale = 4)
+    @org.hibernate.annotations.ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal fee = BigDecimal.ZERO;
+
     // BUY: cash reservation this fill consumes (kept so a retry sends the same amount)
     @Column(precision = 19, scale = 4)
     private BigDecimal releaseCash;

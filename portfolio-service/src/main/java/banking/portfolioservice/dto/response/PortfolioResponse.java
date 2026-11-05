@@ -19,7 +19,8 @@ public class PortfolioResponse {
     private BigDecimal cashBalance;
     private BigDecimal reservedCash;
     private BigDecimal availableCash;
-    private BigDecimal realizedPnl;
+    private BigDecimal realizedPnl;     // net of fees
+    private BigDecimal feesPaid;
     private String currency;
     private BigDecimal totalMarketValue;
     private BigDecimal totalUnrealizedPnl;

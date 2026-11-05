@@ -116,6 +116,9 @@ public class OrderStatusPublisher {
         report.set(new ClOrdID(fill.orderId()));
         report.set(new LastPx(trade.getExecutionPrice().doubleValue()));
         report.set(new LastQty(trade.getQuantity().doubleValue()));
+        // this order's fee for this fill, as an absolute amount (FIX tags 12 / 13)
+        report.set(new Commission(fill.fee().doubleValue()));
+        report.set(new CommType(CommType.ABSOLUTE));
 
         Session.sendToTarget(report, sessionId);
     }

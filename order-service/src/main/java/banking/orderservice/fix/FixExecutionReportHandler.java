@@ -58,7 +58,11 @@ public class FixExecutionReportHandler {
                     orderId,
                     report.getString(ExecID.FIELD),
                     BigDecimal.valueOf(report.getDouble(LastQty.FIELD)),
-                    BigDecimal.valueOf(report.getDouble(LastPx.FIELD)));
+                    BigDecimal.valueOf(report.getDouble(LastPx.FIELD)),
+                    // the exchange's fee for this fill (absolute amount); absent = no fee
+                    report.isSetField(Commission.FIELD)
+                            ? BigDecimal.valueOf(report.getDouble(Commission.FIELD))
+                            : BigDecimal.ZERO);
 
             case ExecType.CANCELED, ExecType.EXPIRED -> settlement.onCancelled(orderId, text(report));
 

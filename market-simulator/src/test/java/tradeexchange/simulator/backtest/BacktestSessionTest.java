@@ -54,9 +54,78 @@ class BacktestSessionTest {
         double cost = obs.fills().stream().mapToDouble(f -> f.quantity() * f.price()).sum();
         assertThat(filled).isEqualTo(10);
         assertThat(obs.account().positions().get("AAPL").quantity()).isEqualTo(10);
-        assertThat(obs.account().cash()).isCloseTo(100_000 - cost, offset(0.01));
+        double fees = obs.fills().stream().mapToDouble(BacktestSession.FillReport::fee).sum();
+        assertThat(obs.account().cash()).isCloseTo(100_000 - cost - fees, offset(0.01));
         assertThat(obs.account().reservedCash()).isZero();   // MARKET buy reservation fully released
         assertThat(obs.openOrders()).isEmpty();
+    }
+
+    // ---------------------------------------------------------------- Phase 4a: fees and rules
+
+    @Test
+    void takerPaysTheTakerFeeOnEveryFill() {
+        BacktestSession s = session(7, 100);
+        var obs = s.step(List.of(buy("MARKET", 10, null)), 1);
+
+        for (var f : obs.fills()) {
+            assertThat(f.fee()).isCloseTo(f.quantity() * f.price() * 0.001, offset(0.0001));
+        }
+        double fees = obs.fills().stream().mapToDouble(BacktestSession.FillReport::fee).sum();
+        assertThat(fees).isPositive();
+        assertThat(obs.account().feesPaid()).isCloseTo(fees, offset(0.01));
+        assertThat(obs.account().realizedPnl()).isCloseTo(-fees, offset(0.01));
+        assertThat(s.metrics().feesPaid()).isCloseTo(fees, offset(0.01));
+    }
+
+    @Test
+    void restingOrderPaysTheLowerMakerFee() {
+        BacktestSession s = session(7, 2_000);
+        double bid = s.peek().markets().get("AAPL").bid();
+        // join the best bid and wait for a seller to hit it
+        var obs = s.step(List.of(buy("LIMIT", 5, bid)), 2_000);
+
+        var fills = obs.fills();
+        assertThat(fills).as("a simulated seller trades against our bid within 500 s").isNotEmpty();
+        assertThat(fills).allSatisfy(f ->
+                assertThat(f.fee()).isCloseTo(f.quantity() * f.price() * 0.0002, offset(0.0001)));
+    }
+
+    @Test
+    void sameSeedWithoutFeesEndsWithMoreCash() {
+        BacktestService service = new BacktestService(PROPS);
+        var withFees = service.create(new BacktestService.CreateRequest(100, 240, 7L, 100_000.0, null));
+        var noFees = service.create(new BacktestService.CreateRequest(100, 240, 7L, 100_000.0, false));
+
+        var a = withFees.step(List.of(buy("MARKET", 50, null)), 1);
+        var b = noFees.step(List.of(buy("MARKET", 50, null)), 1);
+
+        assertThat(b.account().feesPaid()).isZero();
+        assertThat(a.account().feesPaid()).isPositive();
+        assertThat(b.account().cash() - a.account().cash()).isCloseTo(a.account().feesPaid(), offset(0.01));
+    }
+
+    @Test
+    void limitFarFromTheLastTradeIsRejectedByThePriceBand() {
+        BacktestSession s = session(7, 100);
+        double last = s.peek().markets().get("AAPL").last();
+        var obs = s.step(List.of(buy("LIMIT", 1, Math.floor(last * 0.8))), 1);   // 20% below
+
+        assertThat(obs.closed()).singleElement().satisfies(c ->
+                assertThat(c.reason()).contains("more than 10%"));
+        assertThat(obs.account().reservedCash()).isZero();
+        assertThat(obs.openOrders()).isEmpty();
+    }
+
+    @Test
+    void marketBuyReservationCoversTheFee() {
+        BacktestSession s = session(7, 100);
+        // spend almost everything: the reservation includes price + 10% and the 0.10% taker fee
+        double ask = s.peek().markets().get("AAPL").ask();
+        double qty = Math.floor(100_000 / (ask * 1.10 * 1.001));
+        var obs = s.step(List.of(buy("MARKET", qty, null)), 1);
+
+        assertThat(obs.rejected()).isEmpty();
+        assertThat(obs.account().cash()).isGreaterThanOrEqualTo(0);
     }
 
     @Test
@@ -78,11 +147,14 @@ class BacktestSessionTest {
     @Test
     void restingLimitReservesCashAndCancelReleasesIt() {
         BacktestSession s = session(7, 100);
-        var obs = s.step(List.of(buy("LIMIT", 10, 100.0)), 1);   // far below the market: rests
+        // 5% below the bid: inside the ±10% price band, too low to trade, so it rests
+        double price = Math.floor(s.peek().markets().get("AAPL").bid() * 0.95);
+        var obs = s.step(List.of(buy("LIMIT", 10, price)), 1);
         String id = obs.placed().get(0).orderId();
         assertThat(obs.openOrders()).singleElement().satisfies(o -> assertThat(o.orderId()).isEqualTo(id));
-        assertThat(obs.account().reservedCash()).isEqualTo(1000);
-        assertThat(obs.account().availableCash()).isEqualTo(99_000);
+        double reserved = price * 10 * 1.001;   // limit x qty + the worst-case 0.10% taker fee
+        assertThat(obs.account().reservedCash()).isCloseTo(reserved, offset(0.01));
+        assertThat(obs.account().availableCash()).isCloseTo(100_000 - reserved, offset(0.01));
 
         obs = s.step(List.of(new BacktestSession.Action("CANCEL", null, null, null, null, id)), 1);
 

@@ -50,7 +50,10 @@ public class TradePersistenceHandler {
         entity.setQuantity(trade.getQuantity());
         entity.setAggressorSide(trade.getAggressorSide());
         entity.setSequenceNumber(trade.getSequenceNumber());
-        entity.setExecutedAt(Instant.ofEpochSecond(0, trade.getExecutedAt()));
+        entity.setTakerFee(trade.getTaker().fee());
+        entity.setMakerFee(trade.getMaker().fee());
+        // executedAt is epoch milliseconds (it used to be read as nanoseconds, storing 1970 dates)
+        entity.setExecutedAt(Instant.ofEpochMilli(trade.getExecutedAt()));
         return entity;
     }
 }

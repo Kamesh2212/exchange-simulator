@@ -60,6 +60,16 @@ public class OrderSettlementService {
     // ---------------------------------------------------------------- fills
 
     public void onFill(UUID orderId, String execId, BigDecimal lastQty, BigDecimal lastPx) {
+        onFill(orderId, execId, lastQty, lastPx, BigDecimal.ZERO);
+    }
+
+    /** @param fee the exchange fee this order pays for the fill (FIX Commission; 0 if none) */
+    public void onFill(UUID orderId, String execId, BigDecimal lastQty, BigDecimal lastPx, BigDecimal fee) {
+        BigDecimal feeAmount = fee == null ? BigDecimal.ZERO : fee.setScale(SCALE, RoundingMode.HALF_UP);
+        onFillInternal(orderId, execId, lastQty, lastPx, feeAmount);
+    }
+
+    private void onFillInternal(UUID orderId, String execId, BigDecimal lastQty, BigDecimal lastPx, BigDecimal fee) {
         if (executionRepository.existsByExecId(execId)) {
             log.info("Duplicate execution {} for order {} ignored", execId, orderId);
             return;
@@ -76,12 +86,13 @@ public class OrderSettlementService {
             }
             BigDecimal releaseCash = order.getSide() == OrderSide.BUY ? cashToReleaseForFill(order, lastQty) : null;
             OrderExecution execution = executionRepository.save(OrderExecution.builder()
-                    .execId(execId).orderId(orderId).quantity(lastQty).price(lastPx)
+                    .execId(execId).orderId(orderId).quantity(lastQty).price(lastPx).fee(fee)
                     .releaseCash(releaseCash).settled(false).build());
 
             BigDecimal filled = order.getFilledQuantity().add(lastQty);
             BigDecimal value = nz(order.getTotalValue()).add(lastQty.multiply(lastPx));
             order.setFilledQuantity(filled);
+            order.setFeesPaid(nz(order.getFeesPaid()).add(fee));
             order.setTotalValue(value.setScale(SCALE, RoundingMode.HALF_UP));
             order.setExecutedPrice(value.divide(filled, SCALE, RoundingMode.HALF_UP));
             order.setExecutedAt(LocalDateTime.now());
@@ -101,7 +112,7 @@ public class OrderSettlementService {
             log.warn("Fill {} for unknown order {} dropped", execId, orderId);
             return;
         }
-        log.info("Order {} fill {} @ {} (exec {})", orderId, lastQty, lastPx, execId);
+        log.info("Order {} fill {} @ {} fee {} (exec {})", orderId, lastQty, lastPx, fee, execId);
 
         // 2. settle in the portfolio (retried later if this fails)
         settle(rec.order(), rec.execution());
@@ -113,7 +124,7 @@ public class OrderSettlementService {
         try {
             portfolioClient.applyFill(order.getUserId(), e.getExecId(), new FillRequest(
                     order.getSide(), order.getInstrumentId(), order.getSymbol(),
-                    e.getQuantity(), e.getPrice(), e.getReleaseCash()));
+                    e.getQuantity(), e.getPrice(), e.getReleaseCash(), nz(e.getFee())));
             tx.executeWithoutResult(s -> executionRepository.markSettled(e.getExecId()));
             return true;
         } catch (Exception ex) {

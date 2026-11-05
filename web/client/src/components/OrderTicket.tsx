@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { estimateMarket } from '../lib/book';
 import { fmtMoney, fmtPrice, fmtQty } from '../lib/format';
+import { buyReservation, fee, MAKER_FEE_RATE, onTick, TAKER_FEE_RATE, TICK_SIZE } from '../lib/rules';
 import type { Book, OrderType, Portfolio, Side } from '../lib/types';
 import { ErrorNote } from './ui';
 
@@ -59,8 +60,9 @@ export function OrderTicket({ symbol, book, portfolio, pickedPrice, onPlaced }: 
   const problem =
     !(qty > 0) ? 'Enter a quantity'
     : type === 'LIMIT' && !(limit > 0) ? 'Enter a limit price'
+    : type === 'LIMIT' && !onTick(limit) ? `Prices go in steps of ${fmtPrice(TICK_SIZE)}`
     : side === 'SELL' && qty > ownedAvailable ? `You can sell up to ${fmtQty(ownedAvailable)} ${symbol}`
-    : side === 'BUY' && portfolio && estimate.notional > portfolio.availableCash ? 'Not enough available cash'
+    : side === 'BUY' && portfolio && buyReservation(estimate.notional) > portfolio.availableCash ? 'Not enough available cash'
     : null;
 
   async function submit(e: FormEvent) {
@@ -128,6 +130,16 @@ export function OrderTicket({ symbol, book, portfolio, pickedPrice, onPlaced }: 
         <div className="flex justify-between">
           <dt className="text-slate-500">{type === 'MARKET' ? 'Estimated' : 'Order'} {side === 'BUY' ? 'cost' : 'proceeds'}</dt>
           <dd className="font-mono text-slate-200">{fmtMoney(estimate.notional)}</dd>
+        </div>
+        <div className="flex justify-between" title="Exchange fee: 0.10% if the order trades straight away (taker), 0.02% if it rests in the book and someone trades against it (maker)">
+          <dt className="text-slate-500">
+            Fee {type === 'MARKET' ? '(0.10%)' : '(0.02–0.10%)'}
+          </dt>
+          <dd className="font-mono text-slate-200">
+            {type === 'MARKET'
+              ? fmtMoney(fee(estimate.notional, TAKER_FEE_RATE))
+              : `${fmtMoney(fee(estimate.notional, MAKER_FEE_RATE))} – ${fmtMoney(fee(estimate.notional, TAKER_FEE_RATE))}`}
+          </dd>
         </div>
         {type === 'MARKET' && (
           <div className="flex justify-between">
