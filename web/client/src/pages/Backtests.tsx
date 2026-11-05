@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../lib/api';
 import { DURATIONS, MAX_COMPARE, SERIES_COLORS, durationLabel, versusBuyAndHold } from '../lib/backtests';
 import { fmtMoney, fmtPct, fmtQty, tone } from '../lib/format';
+import { isPreFees } from '../lib/rules';
 import { usePoll } from '../lib/hooks';
 import type { BacktestDetail, BacktestSummary, StrategyDef } from '../lib/types';
 import { EquityChart, type EquityLine } from '../components/EquityChart';
@@ -220,6 +221,7 @@ export function Backtests() {
                       <th className="px-2 py-2 font-medium" title="Return per unit of risk, annualised — compare runs of the same length">Sharpe</th>
                       <th className="px-2 py-2 font-medium" title="Share of selling fills that locked in a profit">Win rate</th>
                       <th className="px-2 py-2 font-medium">Fills</th>
+                      <th className="px-2 py-2 font-medium" title="Exchange fees paid (0.02% maker, 0.10% taker)">Fees</th>
                       <th className="px-4 py-2 font-medium">Final equity</th>
                     </tr>
                   </thead>
@@ -238,6 +240,7 @@ export function Backtests() {
                           <td className="px-2 py-1.5 text-slate-300">{r.metrics.sharpe?.toFixed(2) ?? '—'}</td>
                           <td className="px-2 py-1.5 text-slate-300">{r.metrics.winRatePct === null ? '—' : `${r.metrics.winRatePct.toFixed(0)}%`}</td>
                           <td className="px-2 py-1.5 text-slate-400">{fmtQty(r.metrics.fills)}</td>
+                          <td className="px-2 py-1.5 text-slate-400">{isPreFees(r.metrics) ? 'none' : fmtMoney(r.metrics.feesPaid)}</td>
                           <td className="px-4 py-1.5 text-slate-200">{fmtMoney(r.metrics.finalEquity)}</td>
                         </tr>
                       );
@@ -285,7 +288,17 @@ export function Backtests() {
                         className="accent-sky-400"
                       />
                     </td>
-                    <td className="px-2 py-1.5 text-left text-slate-200">{r.name}</td>
+                    <td className="px-2 py-1.5 text-left text-slate-200">
+                      {r.name}
+                      {isPreFees(r.metrics) && (
+                        <span
+                          className="ml-2 rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                          title="Run before the exchange charged fees: its returns are not directly comparable with newer runs"
+                        >
+                          before fees
+                        </span>
+                      )}
+                    </td>
                     <td className="px-2 py-1.5 text-left">
                       <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${r.source === 'sdk' ? 'bg-violet-400/15 text-violet-300' : 'bg-sky-400/15 text-sky-300'}`}>
                         {r.source === 'sdk' ? 'Python' : 'Web'}

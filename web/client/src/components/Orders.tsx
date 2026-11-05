@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
-import { fmtPrice, fmtQty, isWorking, statusLabel } from '../lib/format';
+import { fmtMoney, fmtPrice, fmtQty, isWorking, statusLabel } from '../lib/format';
 import type { Order } from '../lib/types';
 import { Empty, SideBadge } from './ui';
 
@@ -49,6 +49,7 @@ export function OrdersTable({ orders, onChange, compact = false }: {
             <th className="px-2 py-2 font-medium">Filled / Qty</th>
             <th className="px-2 py-2 font-medium">Limit</th>
             <th className="px-2 py-2 font-medium">Avg fill</th>
+            {!compact && <th className="px-2 py-2 font-medium" title="Exchange fees charged on this order's fills">Fees</th>}
             <th className="px-2 py-2 text-left font-medium">Status</th>
             {!compact && <th className="px-2 py-2 font-medium">Time</th>}
             <th className="px-4 py-2" />
@@ -63,6 +64,7 @@ export function OrdersTable({ orders, onChange, compact = false }: {
               <td className="px-2 py-1.5 text-slate-300">{fmtQty(o.filledQuantity)} / {fmtQty(o.quantity)}</td>
               <td className="px-2 py-1.5 text-slate-400">{o.price ? fmtPrice(o.price) : 'market'}</td>
               <td className="px-2 py-1.5 text-slate-200">{fmtPrice(o.executedPrice)}</td>
+              {!compact && <td className="px-2 py-1.5 text-slate-400">{o.feesPaid ? fmtMoney(o.feesPaid) : '—'}</td>}
               <td className={`px-2 py-1.5 text-left font-sans ${STATUS_TONE[o.status] ?? 'text-slate-300'}`} title={o.failureReason ?? undefined}>
                 {statusLabel(o.status)}
                 {o.status === 'FAILED' && o.failureReason ? ` · ${o.failureReason}` : ''}
