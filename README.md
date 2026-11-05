@@ -67,12 +67,21 @@ service folder.
 
 Stop with `docker compose down` (add `-v` to also wipe the Postgres data).
 
-### Configuration
+### Configuration and security
 
 Defaults work out of the box for local use. To override, copy `.env.example` to `.env`
 (it is git-ignored) — e.g. `POSTGRES_PASSWORD`, or `POSTGRES_HOST_PORT` if 5433 is taken.
 Never put real credentials in the `config-repo` YAML files; they use `${ENV_VAR:default}`
 placeholders.
+
+- **Only the web app authenticates users.** The internal services (orders, portfolio, ...) trust
+  whoever calls them, so every port in `docker-compose.yml` is published on **127.0.0.1 only**.
+  Never expose them to a network; to share the app, set `WEB_BIND=0.0.0.0` (web app only).
+- Actuator endpoints are limited to `health` and `info`.
+- Set `WEB_JWT_SECRET` (32+ random characters) to keep web sign-ins across restarts; without it
+  a random secret is generated at each start.
+- The Postgres password defaults to `exchange` for local use — set `POSTGRES_PASSWORD` in `.env`
+  for anything else.
 
 ### Try it by hand
 
@@ -238,6 +247,14 @@ and a broker that disconnects has its resting orders cancelled (cancel-on-discon
 - **When an order finishes** (filled, cancelled, rejected) whatever it still had reserved is
   released — e.g. the unused cash when a limit buy fills at a better price.
 - **No short selling** yet: you can only sell shares you hold.
+- **Reliable settlement:** a fill is recorded first, then settled in portfolio-service. If
+  portfolio-service is unavailable, the fill stays *unsettled* and a background job retries
+  every 5 s until it succeeds. Every money operation carries an `Idempotency-Key` (the
+  execution id, or `release:<order id>`), so a retry can never apply twice.
+- **Reconnects:** the exchange cancels a broker's resting orders when its FIX session drops,
+  and has no orders at all after a restart. When order-service (re)connects it cancels the
+  orders it had working before, with the reason shown on the order, and returns their reserved
+  cash / shares. Orders placed after the reconnect are untouched.
 
 ## Tests
 
@@ -274,7 +291,6 @@ expect a running database.)
   reserved (needs exchange-side price protection).
 - Schema changes rely on `ddl-auto: update` plus a small fix-up (`SchemaFixups`); move to
   Flyway migrations.
-- If portfolio-service is down when a fill arrives, that fill is logged but not retried.
 - No self-trade prevention.
 - Simulated traders have no cash limits (only position limits) — they are "the rest of the
   market". Right after big news, market makers can hit their limits and one side of the book

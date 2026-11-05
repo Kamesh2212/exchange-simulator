@@ -18,6 +18,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PortfolioController {
 
+    /** Retried money operations carry this header; a repeated key is applied only once. */
+    public static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
     private final PortfolioService portfolioService;
 
     @PostMapping
@@ -58,34 +61,39 @@ public class PortfolioController {
 
     @PostMapping("/{userId}/reserve-cash")
     public ResponseEntity<PortfolioResponse> reserveCash(
-            @PathVariable UUID userId, @Valid @RequestBody CashRequest request) {
-        return ResponseEntity.ok(portfolioService.reserveCash(userId, request));
+            @PathVariable UUID userId,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey, @Valid @RequestBody CashRequest request) {
+        return ResponseEntity.ok(portfolioService.reserveCash(userId, request, idempotencyKey));
     }
 
     @PostMapping("/{userId}/release-cash")
     public ResponseEntity<PortfolioResponse> releaseCash(
-            @PathVariable UUID userId, @Valid @RequestBody CashRequest request) {
-        return ResponseEntity.ok(portfolioService.releaseCash(userId, request));
+            @PathVariable UUID userId,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey, @Valid @RequestBody CashRequest request) {
+        return ResponseEntity.ok(portfolioService.releaseCash(userId, request, idempotencyKey));
     }
 
     @PostMapping("/{userId}/reserve-shares")
     public ResponseEntity<PortfolioResponse> reserveShares(
             @PathVariable UUID userId,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody banking.portfolioservice.dto.request.SharesRequest request) {
-        return ResponseEntity.ok(portfolioService.reserveShares(userId, request));
+        return ResponseEntity.ok(portfolioService.reserveShares(userId, request, idempotencyKey));
     }
 
     @PostMapping("/{userId}/release-shares")
     public ResponseEntity<PortfolioResponse> releaseShares(
             @PathVariable UUID userId,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody banking.portfolioservice.dto.request.SharesRequest request) {
-        return ResponseEntity.ok(portfolioService.releaseShares(userId, request));
+        return ResponseEntity.ok(portfolioService.releaseShares(userId, request, idempotencyKey));
     }
 
     @PostMapping("/{userId}/fills")
     public ResponseEntity<PortfolioResponse> applyFill(
             @PathVariable UUID userId,
+            @RequestHeader(value = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
             @Valid @RequestBody banking.portfolioservice.dto.request.FillRequest request) {
-        return ResponseEntity.ok(portfolioService.applyFill(userId, request));
+        return ResponseEntity.ok(portfolioService.applyFill(userId, request, idempotencyKey));
     }
 }

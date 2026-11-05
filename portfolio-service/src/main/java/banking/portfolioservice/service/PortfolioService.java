@@ -13,10 +13,10 @@ public interface PortfolioService {
     PortfolioResponse deposit(UUID userId, CashRequest request);
     PortfolioResponse withdraw(UUID userId, CashRequest request);
     PortfolioResponse updatePosition(UUID userId, UpdatePositionRequest request);
-    PortfolioResponse reserveCash(UUID userId, CashRequest request);
-    PortfolioResponse releaseCash(UUID userId, CashRequest request);
-    PortfolioResponse reserveShares(UUID userId, banking.portfolioservice.dto.request.SharesRequest request);
-    PortfolioResponse releaseShares(UUID userId, banking.portfolioservice.dto.request.SharesRequest request);
-    PortfolioResponse applyFill(UUID userId, banking.portfolioservice.dto.request.FillRequest request);
+    PortfolioResponse reserveCash(UUID userId, CashRequest request, String idempotencyKey);
+    PortfolioResponse releaseCash(UUID userId, CashRequest request, String idempotencyKey);
+    PortfolioResponse reserveShares(UUID userId, banking.portfolioservice.dto.request.SharesRequest request, String idempotencyKey);
+    PortfolioResponse releaseShares(UUID userId, banking.portfolioservice.dto.request.SharesRequest request, String idempotencyKey);
+    PortfolioResponse applyFill(UUID userId, banking.portfolioservice.dto.request.FillRequest request, String idempotencyKey);
     void removePosition(UUID userId, String symbol, int quantity);
 }

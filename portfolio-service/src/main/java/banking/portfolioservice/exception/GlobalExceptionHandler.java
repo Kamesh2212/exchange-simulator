@@ -45,6 +45,13 @@ public class GlobalExceptionHandler {
                 .body(new ApiErrorResponse(400, message, LocalDateTime.now()));
     }
 
+    // unknown URL (or a disabled actuator endpoint): a plain 404, not an error
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleNotFound(org.springframework.web.servlet.resource.NoResourceFoundException ex) {
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .body(new ApiErrorResponse(404, "Not found", LocalDateTime.now()));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleGeneral(Exception ex) {
         log.error("Unhandled exception", ex);

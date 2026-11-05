@@ -1,4 +1,5 @@
 // All settings come from the environment; defaults suit `npm run dev` against the local Docker stack.
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const env = process.env;
@@ -7,7 +8,8 @@ export const config = {
   port: Number(env.PORT ?? 3000),
   mongoUrl: env.MONGO_URL ?? 'mongodb://localhost:27017/exchange_web',
   kafkaBrokers: (env.KAFKA_BROKERS ?? 'localhost:9092').split(','),
-  jwtSecret: env.JWT_SECRET ?? 'dev-only-web-secret-change-me',
+  // no shared default: without JWT_SECRET each start gets a random secret (sign-ins reset on restart)
+  jwtSecret: env.JWT_SECRET?.trim() || crypto.randomBytes(32).toString('hex'),
   cookieSecure: env.COOKIE_SECURE === 'true',
   startingCash: Number(env.STARTING_CASH ?? 100000),
   clientDist: env.CLIENT_DIST ?? fileURLToPath(new URL('../../client/dist', import.meta.url)),
@@ -20,6 +22,8 @@ export const config = {
   },
 };
 
-if (!env.JWT_SECRET) {
-  console.warn('[config] JWT_SECRET not set — using an insecure development secret');
+if (!env.JWT_SECRET?.trim()) {
+  console.warn('[config] JWT_SECRET not set — using a random secret; everyone is signed out when the server restarts');
+} else if (env.JWT_SECRET.trim().length < 32) {
+  console.warn('[config] JWT_SECRET is short — use at least 32 random characters');
 }

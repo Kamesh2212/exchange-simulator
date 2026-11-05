@@ -73,6 +73,12 @@ public class Order {
     @Builder.Default
     private boolean reservationReleased = false;
 
+    // set once portfolio-service confirmed the leftover release; retried in the background until then
+    @Column(nullable = false)
+    @ColumnDefault("true")
+    @Builder.Default
+    private boolean reservationReturned = false;
+
     // volume-weighted average fill price
     @Column(precision = 19, scale = 4)
     private BigDecimal executedPrice;
