@@ -53,4 +53,39 @@ public class PortfolioController {
             @Valid @RequestBody UpdatePositionRequest request) {
         return ResponseEntity.ok(portfolioService.updatePosition(userId, request));
     }
+
+    // ---- used by order-service: reservations for open orders and per-fill settlement ----
+
+    @PostMapping("/{userId}/reserve-cash")
+    public ResponseEntity<PortfolioResponse> reserveCash(
+            @PathVariable UUID userId, @Valid @RequestBody CashRequest request) {
+        return ResponseEntity.ok(portfolioService.reserveCash(userId, request));
+    }
+
+    @PostMapping("/{userId}/release-cash")
+    public ResponseEntity<PortfolioResponse> releaseCash(
+            @PathVariable UUID userId, @Valid @RequestBody CashRequest request) {
+        return ResponseEntity.ok(portfolioService.releaseCash(userId, request));
+    }
+
+    @PostMapping("/{userId}/reserve-shares")
+    public ResponseEntity<PortfolioResponse> reserveShares(
+            @PathVariable UUID userId,
+            @Valid @RequestBody banking.portfolioservice.dto.request.SharesRequest request) {
+        return ResponseEntity.ok(portfolioService.reserveShares(userId, request));
+    }
+
+    @PostMapping("/{userId}/release-shares")
+    public ResponseEntity<PortfolioResponse> releaseShares(
+            @PathVariable UUID userId,
+            @Valid @RequestBody banking.portfolioservice.dto.request.SharesRequest request) {
+        return ResponseEntity.ok(portfolioService.releaseShares(userId, request));
+    }
+
+    @PostMapping("/{userId}/fills")
+    public ResponseEntity<PortfolioResponse> applyFill(
+            @PathVariable UUID userId,
+            @Valid @RequestBody banking.portfolioservice.dto.request.FillRequest request) {
+        return ResponseEntity.ok(portfolioService.applyFill(userId, request));
+    }
 }

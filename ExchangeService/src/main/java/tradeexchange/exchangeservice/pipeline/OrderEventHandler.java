@@ -72,7 +72,15 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
             }
 
             if (event.eventType == EventType.CANCEL_ORDER) {
-                matchingEngine.cancel(event.orderId, event.instrumentId);
+                var cancelled = matchingEngine.cancel(event.orderId, event.instrumentId);
+                if (cancelled.isPresent()) {
+                    orderStatusPublisher.publishCancelled(cancelled.get(), event.instrumentId,
+                            event.cancelRequestId, event.sessionId);
+                } else {
+                    // not in the book: already filled, already cancelled, or unknown
+                    orderStatusPublisher.publishCancelReject(event.orderId, event.cancelRequestId,
+                            "Order not found in book (already filled or cancelled)", event.sessionId);
+                }
             }
 
         } catch (Exception e) {

@@ -17,6 +17,9 @@ public class PortfolioResponse {
     private UUID id;
     private UUID userId;
     private BigDecimal cashBalance;
+    private BigDecimal reservedCash;
+    private BigDecimal availableCash;
+    private BigDecimal realizedPnl;
     private String currency;
     private BigDecimal totalMarketValue;
     private BigDecimal totalUnrealizedPnl;

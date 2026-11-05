@@ -2,6 +2,7 @@ package banking.portfolioservice.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -39,6 +40,12 @@ public class Position {
     @Column(nullable = false, precision = 19, scale = 4)
     @Builder.Default
     private BigDecimal averageCost = BigDecimal.ZERO;
+
+    // shares earmarked for open SELL orders; available = quantity - reservedQuantity
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal reservedQuantity = BigDecimal.ZERO;
 
     @CreationTimestamp
     @Column(updatable = false)

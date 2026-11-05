@@ -2,33 +2,38 @@
 """
 End-to-end smoke test for the local exchange stack (docker compose up).
 
-Flow:  instrument -> two traders (buyer with cash, seller with shares)
-       -> seller posts a LIMIT SELL, buyer sends a crossing LIMIT BUY
-       -> order-service sends both over FIX -> exchange matches -> fills come back
-       -> portfolios are updated.
+Every run uses a brand-new symbol and brand-new traders, so orders left resting in the
+book by earlier runs can never interfere. Scenarios:
+
+  1. crossing orders fill; cash, shares, reservations and realized P&L settle correctly
+  2. partial fill, then cancel: the filled part settles, the rest is released
+  3. a buyer cannot commit the same cash to two orders (reservation / no double-spend)
+  4. a seller cannot sell shares they don't have
+  5. cancelling a finished order is refused
+  6. a MARKET order larger than the book: remainder cancelled, reservation released
 
 Standard library only:  python scripts/smoke_test.py
-Safe to re-run: it reuses the instrument/portfolios if they already exist.
 """
 import json
+import random
+import string
 import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 INSTRUMENT = "http://localhost:8081"
 ORDERS = "http://localhost:8084"
 PORTFOLIO = "http://localhost:8085"
 MARKET = "http://localhost:8087"
 
-BUYER = "11111111-1111-1111-1111-111111111111"
-SELLER = "22222222-2222-2222-2222-222222222222"
-SYMBOL = "AAPL"
-PRICE = 190
-QTY = 10
+FAILURES = []
 
 
-def call(method, url, body=None, ok=(200, 201)):
+# ---------------------------------------------------------------- http helpers
+
+def call(method, url, body=None):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json"})
@@ -38,67 +43,39 @@ def call(method, url, body=None, ok=(200, 201)):
             return r.status, json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
         raw = e.read()
-        payload = json.loads(raw) if raw else None
-        if e.code in ok:
-            return e.code, payload
-        return e.code, payload
+        try:
+            return e.code, json.loads(raw) if raw else None
+        except ValueError:
+            return e.code, {"raw": raw.decode(errors="replace")}
     except urllib.error.URLError as e:
         sys.exit(f"cannot reach {url}: {e.reason}  (is `docker compose up` running?)")
 
 
-def step(msg):
-    print(f"\n== {msg}")
-
-
-def ensure_instrument():
-    status, body = call("GET", f"{INSTRUMENT}/api/instruments/symbol/{SYMBOL}")
-    if status == 200:
-        return body["id"]
-    status, body = call("POST", f"{INSTRUMENT}/api/instruments", {
-        "symbol": SYMBOL, "name": "Apple Inc", "instrumentType": "STOCK",
-        "exchange": "LSE", "currency": "GBP"})
-    assert status in (200, 201), f"create instrument failed: {status} {body}"
-    return body["id"]
-
-
-def ensure_portfolio(user_id):
-    status, body = call("GET", f"{PORTFOLIO}/api/portfolio/{user_id}")
-    if status == 200:
-        return body
-    status, body = call("POST", f"{PORTFOLIO}/api/portfolio", {"userId": user_id})
-    assert status in (200, 201), f"create portfolio failed: {status} {body}"
-    return body
-
-
-def place(user, portfolio_id, instrument_id, side, price, qty):
-    # order-service resolves services via Eureka; right after startup its
-    # cache can be empty for ~30s, so retry a few times on 5xx.
-    for attempt in range(12):
-        status, body = call("POST", f"{ORDERS}/api/orders", {
-            "userId": user, "portfolioId": portfolio_id, "instrumentId": instrument_id,
-            "symbol": SYMBOL, "orderType": "LIMIT", "side": side,
-            "price": price, "quantity": qty})
-        if status in (200, 201):
-            return body
+def with_retry(fn, what):
+    # order-service resolves other services via Eureka; right after startup its cache
+    # can be empty for ~30s, which shows up as 5xx. Retry those only.
+    for _ in range(12):
+        status, body = fn()
         if status < 500:
-            sys.exit(f"{side} order rejected: {status} {body}")
-        print(f"   order-service not ready yet ({status}), retrying in 5s...")
+            return status, body
+        print(f"   {what}: service not ready yet ({status}), retrying in 5s...")
         time.sleep(5)
-    sys.exit("order-service kept failing; check `docker logs order-service`")
+    sys.exit(f"{what} kept failing; check `docker compose logs order-service`")
 
 
-def wait_for_final(order_id, timeout=15):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        _, o = call("GET", f"{ORDERS}/api/orders/{order_id}")
-        if o and o.get("status") in ("FILLED", "FAILED", "CANCELLED"):
-            return o
-        time.sleep(0.5)
-    return o
+def check(cond, msg):
+    print(f"   [{'ok' if cond else 'FAIL'}] {msg}")
+    if not cond:
+        FAILURES.append(msg)
 
+
+def num(v):
+    return round(float(v or 0), 4)
+
+
+# ---------------------------------------------------------------- domain helpers
 
 def wait_for_stack(timeout=180):
-    """Block until every service's /actuator/health reports UP."""
     services = {"instrument": INSTRUMENT, "exchange": "http://localhost:8083",
                 "orders": ORDERS, "portfolio": PORTFOLIO, "market-data": MARKET}
     pending = dict(services)
@@ -108,59 +85,193 @@ def wait_for_stack(timeout=180):
             try:
                 with urllib.request.urlopen(f"{base}/actuator/health", timeout=3) as r:
                     if json.loads(r.read()).get("status") == "UP":
-                        print(f"   {name} is up")
                         del pending[name]
             except Exception:
                 pass
         if pending:
             time.sleep(2)
     if pending:
-        sys.exit(f"services not healthy after {timeout}s: {', '.join(pending)} "
-                 "(check `docker compose ps` / `docker compose logs <service>`)")
+        sys.exit(f"services not healthy after {timeout}s: {', '.join(pending)}")
+    print("   all services up")
+
+
+def new_instrument():
+    symbol = "T" + "".join(random.choices(string.ascii_uppercase, k=5))
+    status, body = call("POST", f"{INSTRUMENT}/api/instruments", {
+        "symbol": symbol, "name": f"Smoke test {symbol}", "instrumentType": "STOCK",
+        "exchange": "LSE", "currency": "GBP"})
+    assert status in (200, 201), f"create instrument failed: {status} {body}"
+    return symbol, body["id"]
+
+
+class Trader:
+    def __init__(self, name, cash=0, shares=0, symbol=None, instrument_id=None, cost=0):
+        self.name = name
+        self.user_id = str(uuid.uuid4())
+        status, body = call("POST", f"{PORTFOLIO}/api/portfolio", {"userId": self.user_id})
+        assert status in (200, 201), f"create portfolio failed: {status} {body}"
+        self.portfolio_id = body["id"]
+        if cash:
+            call("POST", f"{PORTFOLIO}/api/portfolio/{self.user_id}/deposit", {"amount": cash})
+        if shares:
+            call("POST", f"{PORTFOLIO}/api/portfolio/{self.user_id}/update-position", {
+                "instrumentId": instrument_id, "symbol": symbol, "quantity": shares, "price": cost})
+
+    def portfolio(self):
+        return call("GET", f"{PORTFOLIO}/api/portfolio/{self.user_id}")[1]
+
+    def position(self, symbol):
+        for p in self.portfolio().get("positions", []):
+            if p["symbol"] == symbol:
+                return p
+        return None
+
+    def order(self, symbol, instrument_id, side, price, qty, order_type="LIMIT"):
+        body = {"userId": self.user_id, "portfolioId": self.portfolio_id,
+                "instrumentId": instrument_id, "symbol": symbol,
+                "orderType": order_type, "side": side, "quantity": qty}
+        if price is not None:
+            body["price"] = price
+        return with_retry(lambda: call("POST", f"{ORDERS}/api/orders", body), f"{self.name} {side}")
+
+
+def get_order(order_id):
+    return call("GET", f"{ORDERS}/api/orders/{order_id}")[1]
+
+
+def wait_status(order_id, wanted, timeout=10):
+    deadline = time.time() + timeout
+    o = None
+    while time.time() < deadline:
+        o = get_order(order_id)
+        if o and o["status"] in wanted:
+            return o
+        time.sleep(0.3)
+    return o
+
+
+def cancel(order_id):
+    return call("DELETE", f"{ORDERS}/api/orders/{order_id}")
+
+
+# ---------------------------------------------------------------- scenarios
+
+def scenario_cross(symbol, iid):
+    print("\n== 1. crossing orders fill and settle")
+    seller = Trader("seller", shares=10, symbol=symbol, instrument_id=iid, cost=150)
+    buyer = Trader("buyer", cash=5000)
+
+    _, sell = seller.order(symbol, iid, "SELL", 190, 10)
+    check(seller.position(symbol)["reservedQuantity"] == 10, "seller's 10 shares reserved while order rests")
+
+    _, buy = buyer.order(symbol, iid, "BUY", 191, 10)
+    sell = wait_status(sell["id"], {"FILLED", "FAILED", "CANCELLED"})
+    buy = wait_status(buy["id"], {"FILLED", "FAILED", "CANCELLED"})
+    check(sell["status"] == "FILLED", f"sell FILLED (got {sell['status']})")
+    check(buy["status"] == "FILLED", f"buy FILLED (got {buy['status']})")
+    check(num(buy["executedPrice"]) == 190, "executed at the resting price 190")
+
+    b, s = buyer.portfolio(), seller.portfolio()
+    check(num(b["cashBalance"]) == 3100, f"buyer paid 1900 (cash {b['cashBalance']})")
+    check(num(b["reservedCash"]) == 0, f"buyer's reservation fully released (reserved {b['reservedCash']})")
+    check(buyer.position(symbol)["quantity"] == 10, "buyer holds 10 shares")
+    check(num(s["cashBalance"]) == 1900, f"seller received 1900 (cash {s['cashBalance']})")
+    check(num(s["realizedPnl"]) == 400, f"seller realized (190-150)*10 = 400 (got {s['realizedPnl']})")
+    check(seller.position(symbol) is None, "seller's position closed")
+
+
+def scenario_partial_then_cancel(symbol, iid):
+    print("\n== 2. partial fill, then cancel")
+    seller = Trader("seller2", shares=10, symbol=symbol, instrument_id=iid, cost=100)
+    buyer = Trader("buyer2", cash=5000)
+
+    _, sell = seller.order(symbol, iid, "SELL", 200, 10)
+    _, buy = buyer.order(symbol, iid, "BUY", 200, 4)
+    wait_status(buy["id"], {"FILLED"})
+    sell = wait_status(sell["id"], {"PARTIALLY_FILLED"})
+    check(sell["status"] == "PARTIALLY_FILLED", f"sell PARTIALLY_FILLED (got {sell['status']})")
+    check(num(sell["filledQuantity"]) == 4, "4 of 10 filled")
+    check(num(seller.portfolio()["cashBalance"]) == 800, "partial fill already settled: seller got 800")
+
+    status, body = cancel(sell["id"])
+    check(status == 200 and body["status"] == "PENDING_CANCEL", f"cancel accepted -> PENDING_CANCEL ({status})")
+    sell = wait_status(sell["id"], {"CANCELLED"})
+    check(sell["status"] == "CANCELLED", f"exchange confirmed cancel (got {sell['status']})")
+
+    pos = seller.position(symbol)
+    check(pos is not None and pos["quantity"] == 6 and pos["reservedQuantity"] == 0,
+          f"seller keeps 6 shares, none reserved ({pos and (pos['quantity'], pos['reservedQuantity'])})")
+
+
+def scenario_no_double_spend(symbol, iid):
+    print("\n== 3. cash can't be committed twice")
+    buyer = Trader("buyer3", cash=1000)
+
+    status1, o1 = buyer.order(symbol, iid, "BUY", 60, 10)     # reserves 600, rests (no sellers that low)
+    status2, o2 = buyer.order(symbol, iid, "BUY", 60, 10)     # would need another 600
+    check(status1 == 201, "first order accepted")
+    check(status2 == 400, f"second order refused: {o2.get('message') if o2 else status2}")
+    p = buyer.portfolio()
+    check(num(p["reservedCash"]) == 600 and num(p["availableCash"]) == 400,
+          f"600 reserved, 400 available ({p['reservedCash']}, {p['availableCash']})")
+
+    cancel(o1["id"])
+    wait_status(o1["id"], {"CANCELLED"})
+    check(num(buyer.portfolio()["reservedCash"]) == 0, "cancel released the reservation")
+
+
+def scenario_no_naked_sell(symbol, iid):
+    print("\n== 4. can't sell shares you don't have")
+    trader = Trader("nosharer", cash=1000)
+    status, body = trader.order(symbol, iid, "SELL", 100, 5)
+    check(status == 400, f"refused with 400: {body.get('message') if body else status}")
+
+
+def scenario_cancel_finished(symbol, iid):
+    print("\n== 5. cancelling a finished order is refused")
+    seller = Trader("seller5", shares=1, symbol=symbol, instrument_id=iid, cost=100)
+    buyer = Trader("buyer5", cash=1000)
+    seller.order(symbol, iid, "SELL", 150, 1)
+    _, buy = buyer.order(symbol, iid, "BUY", 150, 1)
+    wait_status(buy["id"], {"FILLED"})
+    status, body = cancel(buy["id"])
+    check(status == 422, f"refused with 422: {body.get('message') if body else status}")
+
+
+def scenario_market_remainder(symbol, iid):
+    print("\n== 6. MARKET order larger than the book: remainder cancelled, reservation released")
+    seller = Trader("seller6", shares=3, symbol=symbol, instrument_id=iid, cost=100)
+    buyer = Trader("buyer6", cash=2000)
+    seller.order(symbol, iid, "SELL", 150, 3)
+
+    status, buy = buyer.order(symbol, iid, "BUY", None, 5, order_type="MARKET")
+    check(status == 201, f"market order accepted ({status})")
+    buy = wait_status(buy["id"], {"CANCELLED", "FILLED", "FAILED"})
+    check(buy["status"] == "CANCELLED", f"remainder cancelled by exchange (got {buy['status']})")
+    check(num(buy["filledQuantity"]) == 3, f"3 of 5 filled (got {buy['filledQuantity']})")
+
+    p = buyer.portfolio()
+    check(num(p["cashBalance"]) == 1550, f"paid 3 x 150 = 450 (cash {p['cashBalance']})")
+    check(num(p["reservedCash"]) == 0, f"nothing left reserved (reserved {p['reservedCash']})")
 
 
 def main():
-    step("waiting for services")
+    print("== waiting for services")
     wait_for_stack()
+    symbol, iid = new_instrument()
+    print(f"   using fresh instrument {symbol}")
 
-    step("market data")
-    _, price = call("GET", f"{MARKET}/api/market/price/{SYMBOL}")
-    print(f"   {SYMBOL} mock price: {price and price.get('price')}")
+    scenario_cross(symbol, iid)
+    scenario_partial_then_cancel(symbol, iid)
+    scenario_no_double_spend(symbol, iid)
+    scenario_no_naked_sell(symbol, iid)
+    scenario_cancel_finished(symbol, iid)   # leaves a trade at 150, which MARKET pricing uses
+    scenario_market_remainder(symbol, iid)
 
-    step("instrument + traders")
-    instrument_id = ensure_instrument()
-    buyer = ensure_portfolio(BUYER)
-    seller = ensure_portfolio(SELLER)
-    call("POST", f"{PORTFOLIO}/api/portfolio/{BUYER}/deposit", {"amount": PRICE * QTY * 2})
-    # give the seller shares to sell (seeds an opening position)
-    call("POST", f"{PORTFOLIO}/api/portfolio/{SELLER}/update-position", {
-        "instrumentId": instrument_id, "symbol": SYMBOL, "quantity": QTY, "price": PRICE - 10})
-    print(f"   instrument {instrument_id}")
-
-    step(f"seller posts LIMIT SELL {QTY} @ {PRICE}")
-    sell = place(SELLER, seller["id"], instrument_id, "SELL", PRICE, QTY)
-    print(f"   {sell['id']} -> {sell['status']}")
-
-    step(f"buyer sends crossing LIMIT BUY {QTY} @ {PRICE + 1}")
-    buy = place(BUYER, buyer["id"], instrument_id, "BUY", PRICE + 1, QTY)
-    print(f"   {buy['id']} -> {buy['status']}")
-
-    step("waiting for execution reports")
-    sell = wait_for_final(sell["id"])
-    buy = wait_for_final(buy["id"])
-    for name, o in (("SELL", sell), ("BUY", buy)):
-        print(f"   {name}: status={o['status']} executedPrice={o.get('executedPrice')} "
-              f"reason={o.get('failureReason')}")
-
-    step("portfolios after trade")
-    for name, uid in (("buyer", BUYER), ("seller", SELLER)):
-        _, p = call("GET", f"{PORTFOLIO}/api/portfolio/{uid}")
-        pos = [(x["symbol"], x["quantity"]) for x in p.get("positions", [])]
-        print(f"   {name}: cash={p['cashBalance']} positions={pos}")
-
-    passed = sell["status"] == "FILLED" and buy["status"] == "FILLED"
-    print("\nRESULT:", "PASS" if passed else "FAIL")
-    sys.exit(0 if passed else 1)
+    print("\nRESULT:", "PASS" if not FAILURES else f"FAIL ({len(FAILURES)} checks failed)")
+    for f in FAILURES:
+        print("   -", f)
+    sys.exit(0 if not FAILURES else 1)
 
 
 if __name__ == "__main__":

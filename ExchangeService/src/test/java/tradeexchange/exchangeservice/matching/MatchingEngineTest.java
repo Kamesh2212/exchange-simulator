@@ -147,6 +147,45 @@ class MatchingEngineTest {
         assertThat(book().getOrderCount()).isZero();
     }
 
+    @Test
+    void cancelReturnsEntryWithFillStateForPartiallyFilledOrder() {
+        limit(OrderSide.SELL, "100", "10");   // O1 rests
+        limit(OrderSide.BUY, "100", "4");     // fills 4 of O1
+
+        var cancelled = engine.cancel("O1", SYM);
+
+        assertThat(cancelled).isPresent();
+        assertThat(cancelled.get().getCumQty()).isEqualByComparingTo("4");
+        assertThat(cancelled.get().getRemainingQty()).isEqualByComparingTo("6");
+        assertThat(book().getBestAsk()).isNull();
+    }
+
+    @Test
+    void cancelOfUnknownOrFilledOrderReturnsEmpty() {
+        limit(OrderSide.SELL, "100", "5");    // O1
+        limit(OrderSide.BUY, "100", "5");     // fills O1 completely
+
+        assertThat(engine.cancel("O1", SYM)).isEmpty();
+        assertThat(engine.cancel("nope", SYM)).isEmpty();
+        assertThat(engine.cancel("O1", "UNKNOWN-SYMBOL")).isEmpty();
+    }
+
+    @Test
+    void iocPartialFillFlagsRemainderCancelled() {
+        limit(OrderSide.SELL, "100", "4");
+        MatchResult r = engine.process(order(OrderSide.BUY, OrderType.LIMIT, TimeInForce.IOC, "100", "10"));
+
+        assertThat(r.isRemainderCancelled()).isTrue();
+    }
+
+    @Test
+    void restingLimitPartialFillDoesNotFlagRemainderCancelled() {
+        limit(OrderSide.SELL, "100", "4");
+        MatchResult r = limit(OrderSide.BUY, "100", "10");
+
+        assertThat(r.isRemainderCancelled()).isFalse();
+    }
+
     // ---------- market ----------
 
     @Test

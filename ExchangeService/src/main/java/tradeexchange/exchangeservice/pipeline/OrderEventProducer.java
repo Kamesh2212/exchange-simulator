@@ -33,6 +33,7 @@ public class OrderEventProducer {
             event.eventType = eventType;
             event.sessionId = sessionId;
             event.timestamp = clock.nanoTime();
+            event.cancelRequestId = request.getCancelRequestId();
         } finally {
             ringBuffer.publish(sequence);
         }

@@ -24,6 +24,9 @@ public class OrderResponse {
     private OrderSide side;
     private OrderType orderType;
     private BigDecimal quantity;
+    private BigDecimal price;
+    private BigDecimal filledQuantity;
+    private BigDecimal remainingQuantity;
     private BigDecimal executedPrice;
     private BigDecimal totalValue;
     private OrderStatus status;

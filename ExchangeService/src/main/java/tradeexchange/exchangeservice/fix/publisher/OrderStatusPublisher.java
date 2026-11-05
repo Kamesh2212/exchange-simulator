@@ -1,15 +1,25 @@
 package tradeexchange.exchangeservice.fix.publisher;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import quickfix.*;
 import quickfix.field.*;
 import quickfix.fix44.ExecutionReport;
+import quickfix.fix44.OrderCancelReject;
 import tradeexchange.exchangeservice.domain.Enum.OrderSide;
+import tradeexchange.exchangeservice.gateway.OrderRequest;
 import tradeexchange.exchangeservice.matching.MatchResult;
 import tradeexchange.exchangeservice.domain.Trade;
+import tradeexchange.exchangeservice.orderbook.OrderBookEntry;
 
+import java.util.List;
 import java.util.UUID;
 
+/**
+ * Turns engine outcomes into FIX 4.4 messages for the broker:
+ * acks, fills (taker + maker), rejects, cancel confirmations and cancel rejects.
+ */
+@Slf4j
 @Component
 public class OrderStatusPublisher {
 
@@ -19,13 +29,18 @@ public class OrderStatusPublisher {
             switch (result.getFinalStatus()) {
                 case ACCEPTED     -> sendAck(result, sessionId);
                 case FILLED       -> sendFills(result, sessionId);
-                case PARTIAL_FILL -> sendFills(result, sessionId);
+                case PARTIAL_FILL -> {
+                    sendFills(result, sessionId);
+                    if (result.isRemainderCancelled()) {
+                        sendRemainderCancelled(result, sessionId);
+                    }
+                }
                 case REJECTED     -> sendReject(result, sessionId);
                 default           -> { }
             }
         } catch (SessionNotFound e) {
             // broker disconnected between order arriving and report going out
-            System.err.println("Session not found when publishing result: " + e.getMessage());
+            log.error("Session not found when publishing result: {}", e.getMessage());
         }
     }
 
@@ -38,9 +53,7 @@ public class OrderStatusPublisher {
             new ExecID(UUID.randomUUID().toString()),
             new ExecType(ExecType.NEW),
             new OrdStatus(OrdStatus.NEW),
-            new Side(result.getOrder().getSide() ==
-                OrderSide.BUY
-                    ? Side.BUY : Side.SELL),
+            side(result.getOrder().getSide()),
             new LeavesQty(result.getOrder().getRemainingQty().doubleValue()),
             new CumQty(0),
             new AvgPx(0)
@@ -77,7 +90,7 @@ public class OrderStatusPublisher {
             new ExecID(trade.getTradeId() + (fill == trade.getMaker() ? "-M" : "-T")),
             new ExecType(execType),
             new OrdStatus(ordStatus),
-            new Side(fill.side() == OrderSide.BUY ? Side.BUY : Side.SELL),
+            side(fill.side()),
             new LeavesQty(fill.leavesQty().doubleValue()),
             new CumQty(fill.cumQty().doubleValue()),
             new AvgPx(fill.avgPx().doubleValue())
@@ -91,27 +104,110 @@ public class OrderStatusPublisher {
         Session.sendToTarget(report, sessionId);
     }
 
-    // order rejected — FOK failed, no liquidity, validation etc
-    private void sendReject(MatchResult result, SessionID sessionId)
+    // IOC / MARKET: part filled, the rest is cancelled rather than resting in the book
+    private void sendRemainderCancelled(MatchResult result, SessionID sessionId)
             throws SessionNotFound {
 
+        List<Trade> trades = result.getTrades();
+        Trade.FillState taker = trades.get(trades.size() - 1).getTaker();
+
         ExecutionReport report = new ExecutionReport(
-            new OrderID(result.getOrder().getOrderId()),
+            new OrderID(taker.orderId()),
+            new ExecID(UUID.randomUUID().toString()),
+            new ExecType(ExecType.CANCELED),
+            new OrdStatus(OrdStatus.CANCELED),
+            side(taker.side()),
+            new LeavesQty(0),
+            new CumQty(taker.cumQty().doubleValue()),
+            new AvgPx(taker.avgPx().doubleValue())
+        );
+        report.set(new Symbol(result.getOrder().getInstrumentId()));
+        report.set(new ClOrdID(taker.orderId()));
+        report.set(new Text("Unfilled remainder cancelled (" + result.getOrder().getType() + ")"));
+
+        Session.sendToTarget(report, sessionId);
+    }
+
+    // order rejected by the engine — FOK failed, no liquidity, etc
+    private void sendReject(MatchResult result, SessionID sessionId)
+            throws SessionNotFound {
+        sendRejectReport(result.getOrder().getOrderId(), result.getOrder().getSide(),
+                result.getOrder().getInstrumentId(), result.getRejectReason(), sessionId);
+    }
+
+    /** Order failed validation in the gateway and never reached the engine. */
+    public void rejectBeforeMatching(OrderRequest request, String reason, SessionID sessionId) {
+        try {
+            sendRejectReport(request.getOrderId(), request.getSide(),
+                    request.getInstrumentId(), reason, sessionId);
+        } catch (SessionNotFound e) {
+            log.error("Session not found when rejecting order {}: {}", request.getOrderId(), e.getMessage());
+        }
+    }
+
+    private void sendRejectReport(String orderId, OrderSide orderSide, String instrumentId,
+                                  String reason, SessionID sessionId) throws SessionNotFound {
+        ExecutionReport report = new ExecutionReport(
+            new OrderID(orderId),
             new ExecID(UUID.randomUUID().toString()),
             new ExecType(ExecType.REJECTED),
             new OrdStatus(OrdStatus.REJECTED),
-            new Side(result.getOrder().getSide() ==
-                OrderSide.BUY
-                    ? Side.BUY : Side.SELL),
+            side(orderSide),
             new LeavesQty(0),
             new CumQty(0),
             new AvgPx(0)
         );
 
-        report.set(new Symbol(result.getOrder().getInstrumentId()));
-        report.set(new ClOrdID(result.getOrder().getOrderId()));
-        report.set(new Text(result.getRejectReason()));
+        if (instrumentId != null) report.set(new Symbol(instrumentId));
+        report.set(new ClOrdID(orderId));
+        report.set(new Text(reason != null ? reason : "Rejected"));
 
         Session.sendToTarget(report, sessionId);
+    }
+
+    /** Resting order removed from the book at the broker's request. */
+    public void publishCancelled(OrderBookEntry cancelled, String instrumentId,
+                                 String cancelRequestId, SessionID sessionId) {
+        try {
+            ExecutionReport report = new ExecutionReport(
+                new OrderID(cancelled.orderId),
+                new ExecID(UUID.randomUUID().toString()),
+                new ExecType(ExecType.CANCELED),
+                new OrdStatus(OrdStatus.CANCELED),
+                side(cancelled.side),
+                new LeavesQty(0),
+                new CumQty(cancelled.getCumQty().doubleValue()),
+                new AvgPx(cancelled.getAvgPx().doubleValue())
+            );
+            report.set(new Symbol(instrumentId));
+            report.set(new ClOrdID(cancelRequestId != null ? cancelRequestId : cancelled.orderId));
+            report.set(new OrigClOrdID(cancelled.orderId));
+            Session.sendToTarget(report, sessionId);
+        } catch (SessionNotFound e) {
+            log.error("Session not found when confirming cancel of {}: {}", cancelled.orderId, e.getMessage());
+        }
+    }
+
+    /** Cancel could not be applied — the order is no longer working. */
+    public void publishCancelReject(String orderId, String cancelRequestId, String reason,
+                                    SessionID sessionId) {
+        try {
+            OrderCancelReject reject = new OrderCancelReject(
+                new OrderID(orderId),
+                new ClOrdID(cancelRequestId != null ? cancelRequestId : orderId),
+                new OrigClOrdID(orderId),
+                new OrdStatus(OrdStatus.REJECTED),
+                new CxlRejResponseTo(CxlRejResponseTo.ORDER_CANCEL_REQUEST)
+            );
+            reject.set(new CxlRejReason(CxlRejReason.TOO_LATE_TO_CANCEL));
+            reject.set(new Text(reason));
+            Session.sendToTarget(reject, sessionId);
+        } catch (SessionNotFound e) {
+            log.error("Session not found when rejecting cancel of {}: {}", orderId, e.getMessage());
+        }
+    }
+
+    private static Side side(OrderSide s) {
+        return new Side(s == OrderSide.BUY ? Side.BUY : Side.SELL);
     }
 }
