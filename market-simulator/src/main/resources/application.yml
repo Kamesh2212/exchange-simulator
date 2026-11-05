@@ -1,0 +1,60 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: market-simulator
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: market-simulator
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+simulator:
+  # start trading as soon as the FIX session is up
+  auto-start: ${SIMULATOR_AUTO_START:true}
+  tick-ms: ${SIMULATOR_TICK_MS:250}
+  seed: ${SIMULATOR_SEED:42}
+  instrument-service-url: ${INSTRUMENT_SERVICE_URL:http://localhost:8081}
+
+  fix:
+    host: ${FIX_HOST:localhost}
+    port: ${FIX_PORT:9876}
+    sender-comp-id: SIMBROKER
+    target-comp-id: LSE
+
+  # hidden "true value" per instrument: random walk with occasional news jumps
+  instruments:
+    - symbol: AAPL
+      name: Apple Inc
+      initial-price: 189.50
+      tick-size: 0.01
+      volatility-per-tick: 0.0004
+    - symbol: MSFT
+      name: Microsoft Corp
+      initial-price: 415.20
+      tick-size: 0.01
+      volatility-per-tick: 0.0003
+    - symbol: TSLA
+      name: Tesla Inc
+      initial-price: 245.30
+      tick-size: 0.01
+      volatility-per-tick: 0.0007
+  news:
+    probability-per-tick: 0.0004   # per instrument; ~1 jump every ~10 min at 250ms ticks
+    max-move-pct: 3.0
+
+  agents:
+    market-makers: 3
+    noise-traders: 10
+    momentum-traders: 3
+    mean-reversion-traders: 3
+    informed-traders: 2

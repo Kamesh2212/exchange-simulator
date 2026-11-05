@@ -10,14 +10,18 @@ surrounded by Spring Boot microservices for instruments, market data, orders and
 ## Architecture
 
 ```
-            REST                     FIX 4.4                 Kafka "trades.executed"
- client ──────────▶ order-service ─────────────▶ exchange-service ────────────────▶ market-data-service
-                     │   ▲   (NewOrderSingle)   │ matching engine                    │ prices (Redis +
-                     │   └── ExecutionReports ──┘ + trade/audit DB                   │ history in Postgres)
-                     ▼
-              portfolio-service (cash, positions, P&L)      instrument-service (tradable symbols)
+            REST                FIX 4.4 (JPMC)                Kafka "trades.executed"
+ user ────────────▶ order-service ─────────────▶ exchange-service ────────────────▶ market-data-service
+                     │   ▲                       │ matching engine     │             (price = last trade,
+                     │   └── its own reports ────┤ + trade/audit DB    │              open/high/low/volume)
+                     ▼                           │                     │ Kafka "book.depth"
+              portfolio-service                  │                     ▼ (top 5 levels per side)
+                                                 │ FIX 4.4 (SIMBROKER) │
+                    market-simulator ◀───────────┴─────────────────────┘
+                    21 simulated traders: market makers, noise, momentum,
+                    mean-reversion, informed (who know the hidden fair value)
 
- config-service (central config)   eureka-service (service discovery)
+ instrument-service (tradable symbols)   config-service   eureka-service
  infrastructure: Postgres, Redis, Kafka — all local, in Docker
 ```
 
@@ -29,7 +33,8 @@ surrounded by Spring Boot microservices for instruments, market data, orders and
 | exchange-service | 8083 / FIX 9876 | Matching engine + FIX acceptor |
 | order-service | 8084 | Order entry (REST → FIX), applies fills to portfolios |
 | portfolio-service | 8085 | Cash, positions, P&L |
-| market-data-service | 8087 | Prices (mock generator + real trades from Kafka) |
+| market-data-service | 8087 | Prices from real trades (or a random walk with `MARKET_PRICE_SOURCE=mock`) |
+| market-simulator | 8090 | Simulated market participants trading over FIX |
 | postgres | 5433 on host | One database per service |
 | redis / kafka | 6379 / 9092 | Price cache / trade stream |
 
@@ -89,6 +94,44 @@ curl localhost:8085/api/portfolio/33333333-3333-3333-3333-333333333333
 curl localhost:8087/api/market/price/TSLA
 ```
 
+## The simulated market
+
+`market-simulator` connects to the exchange as a second broker and runs 21 traders on
+AAPL, MSFT and TSLA (listed automatically on startup). Every tick (250 ms) each one looks at
+the public order book and trade prints and decides what to do:
+
+| Trader | Count | Behaviour | Role in the market |
+|---|---|---|---|
+| Market maker | 3 | keeps a bid and an ask around the price; leans quotes against its inventory and toward one-sided flow, widening when flow is one-sided | liquidity, the bid-ask spread |
+| Noise | 10 | small random orders, some at market | everyday volume |
+| Momentum | 3 | buys when the short-term average rises above the long-term one | trends, overshoots |
+| Mean reversion | 3 | fades large moves away from the average | dampens overshoots |
+| Informed | 2 | trades whenever the price is far from the hidden **fair value** | price discovery |
+
+Each instrument's fair value follows a random walk with occasional **news jumps**. Only the
+informed traders see it; everyone else only sees prices, so the price has to *discover* the
+new value through trading — after a +3% news jump it typically converges within 1–2 minutes.
+Market data has no random generator any more: the price is the last trade.
+
+Your orders through order-service trade against these participants like any other order.
+
+```bash
+curl localhost:8090/api/simulator/status       # fair value vs price, spreads, news, order counts
+curl localhost:8090/api/simulator/agents       # every trader's positions and P&L, best first
+curl -X POST localhost:8090/api/simulator/news -H 'Content-Type: application/json' \
+     -d '{"symbol":"AAPL","movePct":5}'         # inject news: fair value +5%
+curl -X POST localhost:8090/api/simulator/stop  # pause the market (cancels the agents' orders)
+curl -X POST localhost:8090/api/simulator/start
+```
+
+Tune instruments, volatility, news frequency and trader counts in
+`market-simulator/src/main/resources/application.yml`. `SIMULATOR_SEED` makes the agents'
+decisions repeatable; `SIMULATOR_AUTO_START=false` starts it paused.
+
+**Exchange behaviour that came with this:** each broker gets reports only for its own
+orders, the order book is published to Kafka (`book.depth`, top 5 levels) after every change,
+and a broker that disconnects has its resting orders cancelled (cancel-on-disconnect).
+
 ## Order lifecycle
 
 ```
@@ -118,6 +161,7 @@ curl localhost:8087/api/market/price/TSLA
 cd ExchangeService && mvn test                                   # matching engine
 cd portfolio-service && mvn test -Dtest=PortfolioServiceImplTest  # reservations, settlement, P&L
 cd order-service && mvn test -Dtest=OrderSettlementServiceTest    # order lifecycle
+cd market-simulator && mvn test                                  # simulated traders and engine
 python scripts/smoke_test.py                                     # end to end, needs the stack running
 ```
 
@@ -143,7 +187,11 @@ expect a running database.)
 - Schema changes rely on `ddl-auto: update` plus a small fix-up (`SchemaFixups`); move to
   Flyway migrations.
 - If portfolio-service is down when a fill arrives, that fill is logged but not retried.
-- No self-trade prevention; all orders share one FIX session (single "broker").
+- No self-trade prevention.
+- Simulated traders have no cash limits (only position limits) — they are "the rest of the
+  market". Right after big news, market makers can hit their limits and one side of the book
+  briefly empties.
+- The simulation runs in real time; a fast, fully deterministic backtest mode is Phase 3.
 - Order books are in memory only — they are empty after an exchange-service restart.
 - Next: a deterministic simulation harness (simulated clock, market-maker/noise agents,
   strategy API, P&L report) and a MERN web UI for placing orders and watching P&L live.
