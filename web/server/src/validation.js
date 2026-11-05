@@ -1,0 +1,47 @@
+// Input validation for the gateway's own endpoints. Returns { value } or { error }.
+
+const USERNAME = /^[a-zA-Z0-9_]{3,20}$/;
+
+export function validateCredentials(body) {
+  const username = typeof body?.username === 'string' ? body.username.trim() : '';
+  const password = typeof body?.password === 'string' ? body.password : '';
+  if (!USERNAME.test(username)) {
+    return { error: 'Username must be 3-20 characters: letters, digits or underscore' };
+  }
+  if (password.length < 8 || password.length > 128) {
+    return { error: 'Password must be 8-128 characters' };
+  }
+  return { value: { username, usernameKey: username.toLowerCase(), password } };
+}
+
+export function validateOrder(body) {
+  const symbol = typeof body?.symbol === 'string' ? body.symbol.trim().toUpperCase() : '';
+  const side = body?.side;
+  const type = body?.type;
+  const quantity = Number(body?.quantity);
+  const price = body?.price === undefined || body?.price === null || body?.price === '' ? null : Number(body.price);
+
+  if (!/^[A-Z0-9.]{1,12}$/.test(symbol)) return { error: 'Invalid symbol' };
+  if (side !== 'BUY' && side !== 'SELL') return { error: 'Side must be BUY or SELL' };
+  if (type !== 'MARKET' && type !== 'LIMIT') return { error: 'Type must be MARKET or LIMIT' };
+  if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(quantity)) {
+    return { error: 'Quantity must be a whole number greater than zero' };
+  }
+  if (quantity > 1_000_000) return { error: 'Quantity too large' };
+  if (type === 'LIMIT' && (!Number.isFinite(price) || price <= 0)) {
+    return { error: 'LIMIT orders need a price greater than zero' };
+  }
+  return {
+    value: { symbol, side, type, quantity, price: type === 'LIMIT' ? Math.round(price * 100) / 100 : null },
+  };
+}
+
+export function validateNews(body) {
+  const symbol = typeof body?.symbol === 'string' ? body.symbol.trim().toUpperCase() : '';
+  const movePct = Number(body?.movePct);
+  if (!/^[A-Z0-9.]{1,12}$/.test(symbol)) return { error: 'Invalid symbol' };
+  if (!Number.isFinite(movePct) || movePct < -20 || movePct > 20 || movePct === 0) {
+    return { error: 'movePct must be between -20 and 20, and not 0' };
+  }
+  return { value: { symbol, movePct } };
+}
