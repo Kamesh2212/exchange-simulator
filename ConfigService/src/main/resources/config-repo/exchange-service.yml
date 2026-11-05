@@ -34,6 +34,15 @@ exchange:
     ring-buffer-size: 65536
     # blocking (default, idle = no CPU) | yielding | busy-spin (lowest latency, pins a core at 100%)
     wait-strategy: ${EXCHANGE_WAIT_STRATEGY:blocking}
+  # trading rules, applied by the matching engine (backtests use the same defaults).
+  # Set a size, band or protection to 0 to switch that rule off.
+  rules:
+    tick-size: ${TICK_SIZE:0.01}              # prices in steps of this
+    lot-size: ${LOT_SIZE:1}                   # quantities in whole lots of this
+    price-band: ${PRICE_BAND:0.10}            # reject limits more than 10% from the last trade
+    market-protection: ${MARKET_PROTECTION:0.05}  # MARKET orders fill at most 5% beyond the last trade
+    maker-fee-rate: ${MAKER_FEE_RATE:0.0002}  # 0.02% of the fill value, resting order
+    taker-fee-rate: ${TAKER_FEE_RATE:0.0010}  # 0.10% of the fill value, incoming order
 
 management:
   endpoints:
