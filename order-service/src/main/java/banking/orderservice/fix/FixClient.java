@@ -25,6 +25,7 @@ public class FixClient implements Application {
     private String targetCompId;
 
     private final FixExecutionReportHandler executionReportHandler;
+    private final banking.orderservice.service.OrderSettlementService settlement;
 
     private SessionID sessionId;
 
@@ -98,8 +99,24 @@ public class FixClient implements Application {
     }
 
     @Override public void onLogon(SessionID sessionId) {
+        java.time.LocalDateTime connectedAt = java.time.LocalDateTime.now();
         this.sessionId = sessionId;
         log.info("FIX session established with LSE: {}", sessionId);
+        // the exchange cancels our resting orders when the session drops (and has none after a
+        // restart): settle that here, off the FIX thread. Orders placed from now on are kept.
+        Thread t = new Thread(() -> reconcile(connectedAt), "fix-reconcile");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void reconcile(java.time.LocalDateTime connectedAt) {
+        try {
+            for (Order stale : settlement.cancelOrdersFromBefore(connectedAt)) {
+                cancelOrder(stale);   // in case one did survive at the exchange: then it really is cancelled
+            }
+        } catch (Exception e) {
+            log.error("Reconciling orders after reconnect failed: {}", e.getMessage(), e);
+        }
     }
 
     @Override public void onLogout(SessionID sessionId) {

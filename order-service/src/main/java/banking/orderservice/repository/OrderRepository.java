@@ -12,6 +12,10 @@ import java.util.UUID;
 public interface OrderRepository extends JpaRepository<Order, UUID> {
     Page<Order> findByUserId(UUID userId, Pageable pageable);
 
+    List<Order> findByStatusInAndCreatedAtBefore(java.util.Collection<OrderStatus> statuses, java.time.LocalDateTime before);
+
+    List<Order> findTop100ByReservationReleasedTrueAndReservationReturnedFalse();
+
     // serialises REST cancels and FIX execution reports touching the same order
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("select o from Order o where o.id = :id")

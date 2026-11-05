@@ -83,6 +83,7 @@ public class OrderServiceImpl implements OrderService {
         String symbol = request.getSymbol().toUpperCase();
 
         // 1. reserve in the portfolio (throws 400 if the user can't afford it)
+        String reserveKey = "reserve:" + UUID.randomUUID();
         BigDecimal reservedCash = null;
         if (request.getSide() == OrderSide.BUY) {
             BigDecimal unitPrice = request.getOrderType() == OrderType.LIMIT
@@ -90,9 +91,9 @@ public class OrderServiceImpl implements OrderService {
                     : marketDataClient.getPrice(symbol).getPrice().multiply(MARKET_BUY_BUFFER);
             reservedCash = unitPrice.multiply(request.getQuantity()).setScale(4, RoundingMode.HALF_UP);
             BigDecimal amount = reservedCash;
-            reserve(() -> portfolioClient.reserveCash(request.getUserId(), new CashRequest(amount)));
+            reserve(() -> portfolioClient.reserveCash(request.getUserId(), reserveKey, new CashRequest(amount)));
         } else {
-            reserve(() -> portfolioClient.reserveShares(request.getUserId(),
+            reserve(() -> portfolioClient.reserveShares(request.getUserId(), reserveKey,
                     new SharesRequest(symbol, request.getQuantity())));
         }
 
@@ -114,7 +115,7 @@ public class OrderServiceImpl implements OrderService {
         } catch (RuntimeException e) {
             settlement.releaseLeftover(Order.builder()
                     .userId(request.getUserId()).symbol(symbol).side(request.getSide())
-                    .quantity(request.getQuantity()).reservedCash(reservedCash).build());
+                    .quantity(request.getQuantity()).reservedCash(reservedCash).build(), "undo:" + reserveKey);
             throw e;
         }
 

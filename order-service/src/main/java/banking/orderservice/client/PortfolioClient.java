@@ -24,21 +24,26 @@ public interface PortfolioClient {
                                   @RequestBody CashRequest request);
 
     @PostMapping("/api/portfolio/{userId}/reserve-cash")
-    PortfolioResponse reserveCash(@PathVariable UUID userId, @RequestBody CashRequest request);
+    PortfolioResponse reserveCash(@PathVariable UUID userId,
+                @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String idempotencyKey, @RequestBody CashRequest request);
 
     @PostMapping("/api/portfolio/{userId}/release-cash")
-    PortfolioResponse releaseCash(@PathVariable UUID userId, @RequestBody CashRequest request);
+    PortfolioResponse releaseCash(@PathVariable UUID userId,
+                @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String idempotencyKey, @RequestBody CashRequest request);
 
     @PostMapping("/api/portfolio/{userId}/reserve-shares")
     PortfolioResponse reserveShares(@PathVariable UUID userId,
+                @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String idempotencyKey,
                                     @RequestBody banking.orderservice.dto.external.SharesRequest request);
 
     @PostMapping("/api/portfolio/{userId}/release-shares")
     PortfolioResponse releaseShares(@PathVariable UUID userId,
+                @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String idempotencyKey,
                                     @RequestBody banking.orderservice.dto.external.SharesRequest request);
 
     @PostMapping("/api/portfolio/{userId}/fills")
     PortfolioResponse applyFill(@PathVariable UUID userId,
+                @org.springframework.web.bind.annotation.RequestHeader("Idempotency-Key") String idempotencyKey,
                                 @RequestBody banking.orderservice.dto.external.FillRequest request);
 
     @PostMapping("/api/portfolio/{userId}/update-position")

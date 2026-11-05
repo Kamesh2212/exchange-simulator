@@ -38,6 +38,16 @@ public class OrderExecution {
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal price;
 
+    // BUY: cash reservation this fill consumes (kept so a retry sends the same amount)
+    @Column(precision = 19, scale = 4)
+    private BigDecimal releaseCash;
+
+    // false until portfolio-service has applied the fill; retried in the background
+    @Column(nullable = false)
+    @org.hibernate.annotations.ColumnDefault("true")
+    @Builder.Default
+    private boolean settled = false;
+
     @CreationTimestamp
     @Column(updatable = false)
     private LocalDateTime executedAt;
