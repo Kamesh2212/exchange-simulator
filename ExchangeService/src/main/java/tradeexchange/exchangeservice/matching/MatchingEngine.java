@@ -82,7 +82,7 @@ public class MatchingEngine {
         // market orders don't rest — cancel whatever couldn't fill
         return trades.isEmpty()
                 ? MatchResult.rejected(order, "No liquidity")
-                : MatchResult.partialFill(order, trades);
+                : MatchResult.partialFillRemainderCancelled(order, trades);
     }
 
     private MatchResult processIOC(Order order, OrderBook book) {
@@ -97,7 +97,7 @@ public class MatchingEngine {
         }
         return trades.isEmpty()
                 ? MatchResult.rejected(order, "No liquidity")
-                : MatchResult.partialFill(order, trades);
+                : MatchResult.partialFillRemainderCancelled(order, trades);
     }
 
     private MatchResult processFOK(Order order, OrderBook book) {
@@ -196,10 +196,10 @@ public class MatchingEngine {
         return orderBookManager.get(instrumentId);
     }
 
-    public void cancel(String orderId, String instrumentId) {
+    /** @return the cancelled resting order, or empty if it was not in the book (filled, unknown, already cancelled) */
+    public java.util.Optional<OrderBookEntry> cancel(String orderId, String instrumentId) {
         OrderBook book = orderBookManager.get(instrumentId);
-        if (book != null) {
-            book.cancelOrder(orderId);
-        }
+        if (book == null) return java.util.Optional.empty();
+        return java.util.Optional.ofNullable(book.cancelOrder(orderId));
     }
 }

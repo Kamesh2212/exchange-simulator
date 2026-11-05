@@ -18,4 +18,5 @@ public class OrderRequest {
     private BigDecimal price;
     private BigDecimal quantity;
     private BigDecimal stopPrice;
+    private String cancelRequestId;   // ClOrdID of an OrderCancelRequest (tag 11)
 }

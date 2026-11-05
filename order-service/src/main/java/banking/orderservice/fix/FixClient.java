@@ -66,20 +66,28 @@ public class FixClient implements Application {
     }
 
 
-    public void cancelOrder(Order order) {
-        if (sessionId == null) return;
+    /** @return true if the cancel request was handed to the FIX session */
+    public boolean cancelOrder(Order order) {
+        if (sessionId == null) {
+            log.error("FIX session not established — cannot cancel order {}", order.getId());
+            return false;
+        }
         try {
             OrderCancelRequest msg = new OrderCancelRequest(
                 new OrigClOrdID(order.getId().toString()),
-                new ClOrdID(order.getId().toString() + "-cancel"),
+                // unique per request so a second cancel attempt is distinguishable
+                new ClOrdID(order.getId() + "-cancel-" + System.currentTimeMillis()),
                 new Side(order.getSide() == OrderSide.BUY ? Side.BUY : Side.SELL),
                 new TransactTime()
             );
             msg.set(new Symbol(order.getSymbol()));
             msg.set(new OrderQty(order.getQuantity().doubleValue()));
             Session.sendToTarget(msg, sessionId);
+            log.info("Sent FIX cancel for order {}", order.getId());
+            return true;
         } catch (SessionNotFound e) {
             log.error("FIX session not found for cancel: {}", e.getMessage());
+            return false;
         }
     }
 

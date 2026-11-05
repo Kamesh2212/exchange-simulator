@@ -1,5 +1,6 @@
 package tradeexchange.exchangeservice.fix.gateway;
 
+import tradeexchange.exchangeservice.fix.publisher.OrderStatusPublisher;
 import org.springframework.stereotype.Component;
 import quickfix.*;
 import quickfix.field.*;
@@ -19,10 +20,13 @@ public class FixOrderGateway implements Application {
 
     private final OrderEventProducer producer;
     private final OrderValidator validator;
+    private final OrderStatusPublisher statusPublisher;
 
-    public FixOrderGateway(OrderEventProducer producer, OrderValidator validator) {
+    public FixOrderGateway(OrderEventProducer producer, OrderValidator validator,
+                           OrderStatusPublisher statusPublisher) {
         this.producer = producer;
         this.validator = validator;
+        this.statusPublisher = statusPublisher;
     }
 
     @Override
@@ -35,7 +39,7 @@ public class FixOrderGateway implements Application {
 
             ValidationResult result = validator.validate(request);
             if (!result.isValid()) {
-                sendReject(sessionId, request.getOrderId(), result.getReason());
+                statusPublisher.rejectBeforeMatching(request, result.getReason(), sessionId);
                 return;
             }
 
@@ -87,6 +91,7 @@ public class FixOrderGateway implements Application {
 
         OrderRequest request = new OrderRequest();
         request.setOrderId(msg.getString(OrigClOrdID.FIELD));
+        request.setCancelRequestId(msg.getString(ClOrdID.FIELD));
         request.setClientId(sessionId.getTargetCompID());
         request.setInstrumentId(msg.getString(Symbol.FIELD));
 
@@ -112,10 +117,6 @@ public class FixOrderGateway implements Application {
             case quickfix.field.TimeInForce.FILL_OR_KILL        -> TimeInForce.FOK;
             default                                             -> TimeInForce.DAY;
         };
-    }
-
-    private void sendReject(SessionID sessionId, String orderId, String reason) {
-        // TODO — implement FIX reject ExecutionReport in publisher layer
     }
 
     @Override public void onCreate(SessionID sessionId) {

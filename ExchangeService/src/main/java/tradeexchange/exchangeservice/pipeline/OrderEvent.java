@@ -23,6 +23,7 @@ public class OrderEvent {
     public EventType eventType;
     public SessionID sessionId;
     public long timestamp;
+    public String cancelRequestId;
 
     public void clear() {
         orderId = null;
@@ -36,5 +37,7 @@ public class OrderEvent {
         eventType = null;
         sessionId = null;
         timestamp = 0;
+        timeInForce = null;      // was never cleared: a stale TIF could leak into the next event
+        cancelRequestId = null;
     }
 }

@@ -5,6 +5,7 @@ import banking.orderservice.entity.enums.OrderStatus;
 import banking.orderservice.entity.enums.OrderType;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
@@ -50,9 +51,33 @@ public class Order {
     @Column(precision = 19, scale = 4)
     private BigDecimal price;
 
+    // quantity filled so far (sum of all executions)
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal filledQuantity = BigDecimal.ZERO;
+
+    // BUY only: cash reserved in the portfolio when the order was placed
+    @Column(precision = 19, scale = 4)
+    private BigDecimal reservedCash;
+
+    // BUY only: how much of reservedCash has been released back (per fill / at the end)
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal reservedCashReleased = BigDecimal.ZERO;
+
+    // set once the leftover reservation has been handed back (terminal states)
+    @Column(nullable = false)
+    @ColumnDefault("false")
+    @Builder.Default
+    private boolean reservationReleased = false;
+
+    // volume-weighted average fill price
     @Column(precision = 19, scale = 4)
     private BigDecimal executedPrice;
 
+    // sum of quantity * price over all fills
     @Column(precision = 19, scale = 4)
     private BigDecimal totalValue;
 
@@ -72,4 +97,14 @@ public class Order {
 
     @Version
     private Long version;
+
+    public boolean isTerminal() {
+        return status == banking.orderservice.entity.enums.OrderStatus.FILLED
+                || status == banking.orderservice.entity.enums.OrderStatus.CANCELLED
+                || status == banking.orderservice.entity.enums.OrderStatus.FAILED;
+    }
+
+    public BigDecimal getRemainingQuantity() {
+        return quantity.subtract(filledQuantity);
+    }
 }

@@ -23,6 +23,24 @@ public interface PortfolioClient {
     PortfolioResponse depositCash(@PathVariable UUID userId,
                                   @RequestBody CashRequest request);
 
+    @PostMapping("/api/portfolio/{userId}/reserve-cash")
+    PortfolioResponse reserveCash(@PathVariable UUID userId, @RequestBody CashRequest request);
+
+    @PostMapping("/api/portfolio/{userId}/release-cash")
+    PortfolioResponse releaseCash(@PathVariable UUID userId, @RequestBody CashRequest request);
+
+    @PostMapping("/api/portfolio/{userId}/reserve-shares")
+    PortfolioResponse reserveShares(@PathVariable UUID userId,
+                                    @RequestBody banking.orderservice.dto.external.SharesRequest request);
+
+    @PostMapping("/api/portfolio/{userId}/release-shares")
+    PortfolioResponse releaseShares(@PathVariable UUID userId,
+                                    @RequestBody banking.orderservice.dto.external.SharesRequest request);
+
+    @PostMapping("/api/portfolio/{userId}/fills")
+    PortfolioResponse applyFill(@PathVariable UUID userId,
+                                @RequestBody banking.orderservice.dto.external.FillRequest request);
+
     @PostMapping("/api/portfolio/{userId}/update-position")
     PortfolioResponse updatePosition(@PathVariable UUID userId,
                                      @RequestBody UpdatePositionRequest request);

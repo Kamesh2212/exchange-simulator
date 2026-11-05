@@ -12,13 +12,21 @@ public class MatchResult {
     private final List<Trade> trades;
     private final OrderStatus finalStatus;
     private final String rejectReason;
+    // true when part of the order filled and the rest was cancelled instead of resting (IOC / MARKET)
+    private final boolean remainderCancelled;
 
     private MatchResult(Order order, List<Trade> trades,
                         OrderStatus finalStatus, String rejectReason) {
+        this(order, trades, finalStatus, rejectReason, false);
+    }
+
+    private MatchResult(Order order, List<Trade> trades, OrderStatus finalStatus,
+                        String rejectReason, boolean remainderCancelled) {
         this.order = order;
         this.trades = trades;
         this.finalStatus = finalStatus;
         this.rejectReason = rejectReason;
+        this.remainderCancelled = remainderCancelled;
     }
 
     public static MatchResult accepted(Order order, List<Trade> trades) {
@@ -31,6 +39,10 @@ public class MatchResult {
 
     public static MatchResult partialFill(Order order, List<Trade> trades) {
         return new MatchResult(order, trades, OrderStatus.PARTIAL_FILL, null);
+    }
+
+    public static MatchResult partialFillRemainderCancelled(Order order, List<Trade> trades) {
+        return new MatchResult(order, trades, OrderStatus.PARTIAL_FILL, null, true);
     }
 
     public static MatchResult rejected(Order order, String reason) {
@@ -49,4 +61,5 @@ public class MatchResult {
     public List<Trade> getTrades() { return trades; }
     public OrderStatus getFinalStatus() { return finalStatus; }
     public String getRejectReason() { return rejectReason; }
+    public boolean isRemainderCancelled() { return remainderCancelled; }
 }

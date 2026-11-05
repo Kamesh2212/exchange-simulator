@@ -3,6 +3,8 @@ package banking.portfolioservice.service.impl;
 import banking.portfolioservice.client.MarketDataClient;
 import banking.portfolioservice.dto.request.CashRequest;
 import banking.portfolioservice.dto.request.CreatePortfolioRequest;
+import banking.portfolioservice.dto.request.FillRequest;
+import banking.portfolioservice.dto.request.SharesRequest;
 import banking.portfolioservice.dto.request.UpdatePositionRequest;
 import banking.portfolioservice.dto.response.PortfolioResponse;
 import banking.portfolioservice.dto.response.PositionResponse;
@@ -25,10 +27,19 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 
+/**
+ * Cash, positions and P&L for each user.
+ *
+ * Balances are split into total and reserved: open BUY orders reserve cash and open SELL
+ * orders reserve shares, so a user can never commit the same money (or shares) twice.
+ * Every mutation takes a row lock on the portfolio (SELECT ... FOR UPDATE) first.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class PortfolioServiceImpl implements PortfolioService {
+
+    private static final int SCALE = 4;
 
     private final PortfolioRepository portfolioRepository;
     private final PositionRepository positionRepository;
@@ -54,14 +65,13 @@ public class PortfolioServiceImpl implements PortfolioService {
 
     @Override
     public PortfolioResponse getPortfolio(UUID userId) {
-        Portfolio portfolio = findByUserId(userId);
-        return toResponse(portfolio);
+        return toResponse(findByUserId(userId));
     }
 
     @Override
     @Transactional
     public PortfolioResponse deposit(UUID userId, CashRequest request) {
-        Portfolio portfolio = findByUserId(userId);
+        Portfolio portfolio = lock(userId);
         portfolio.setCashBalance(portfolio.getCashBalance().add(request.getAmount()));
         return toResponse(portfolioRepository.save(portfolio));
     }
@@ -69,11 +79,13 @@ public class PortfolioServiceImpl implements PortfolioService {
     @Override
     @Transactional
     public PortfolioResponse withdraw(UUID userId, CashRequest request) {
-        Portfolio portfolio = findByUserId(userId);
+        Portfolio portfolio = lock(userId);
+        BigDecimal available = availableCash(portfolio);
 
-        if (portfolio.getCashBalance().compareTo(request.getAmount()) < 0) {
+        if (available.compareTo(request.getAmount()) < 0) {
             throw new InsufficientFundsException(
-                "Insufficient cash balance. Available: " + portfolio.getCashBalance()
+                "Insufficient available cash. Available: " + available
+                    + " (reserved for open orders: " + portfolio.getReservedCash() + ")"
             );
         }
 
@@ -81,72 +93,202 @@ public class PortfolioServiceImpl implements PortfolioService {
         return toResponse(portfolioRepository.save(portfolio));
     }
 
+    // ---------- reservations (called by order-service) ----------
+
+    @Override
+    @Transactional
+    public PortfolioResponse reserveCash(UUID userId, CashRequest request) {
+        Portfolio portfolio = lock(userId);
+        BigDecimal available = availableCash(portfolio);
+
+        if (available.compareTo(request.getAmount()) < 0) {
+            throw new InsufficientFundsException(
+                "Insufficient available cash. Required: " + request.getAmount() + ", available: " + available
+            );
+        }
+        portfolio.setReservedCash(portfolio.getReservedCash().add(request.getAmount()));
+        return toResponse(portfolioRepository.save(portfolio));
+    }
+
+    @Override
+    @Transactional
+    public PortfolioResponse releaseCash(UUID userId, CashRequest request) {
+        Portfolio portfolio = lock(userId);
+        portfolio.setReservedCash(clampAtZero(portfolio.getReservedCash().subtract(request.getAmount()),
+                "reservedCash", userId));
+        return toResponse(portfolioRepository.save(portfolio));
+    }
+
+    @Override
+    @Transactional
+    public PortfolioResponse reserveShares(UUID userId, SharesRequest request) {
+        Portfolio portfolio = lock(userId);
+        Position position = positionRepository
+                .findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
+                .orElseThrow(() -> new InsufficientFundsException(
+                        "No position in " + request.getSymbol() + " to sell (short selling is not supported)"));
+
+        BigDecimal available = position.getQuantity().subtract(position.getReservedQuantity());
+        if (available.compareTo(request.getQuantity()) < 0) {
+            throw new InsufficientFundsException(
+                "Insufficient available shares of " + request.getSymbol()
+                    + ". Required: " + request.getQuantity() + ", available: " + available);
+        }
+        position.setReservedQuantity(position.getReservedQuantity().add(request.getQuantity()));
+        positionRepository.save(position);
+        return toResponse(portfolio);
+    }
+
+    @Override
+    @Transactional
+    public PortfolioResponse releaseShares(UUID userId, SharesRequest request) {
+        Portfolio portfolio = lock(userId);
+        positionRepository.findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
+                .ifPresent(position -> {
+                    position.setReservedQuantity(clampAtZero(
+                            position.getReservedQuantity().subtract(request.getQuantity()),
+                            "reservedQuantity", userId));
+                    positionRepository.save(position);
+                    deleteIfEmpty(position);
+                });
+        return toResponse(portfolio);
+    }
+
+    // ---------- fill settlement (called by order-service for every execution) ----------
+
+    @Override
+    @Transactional
+    public PortfolioResponse applyFill(UUID userId, FillRequest fill) {
+        Portfolio portfolio = lock(userId);
+        BigDecimal notional = fill.getQuantity().multiply(fill.getPrice()).setScale(SCALE, RoundingMode.HALF_UP);
+
+        if (fill.getSide() == FillRequest.Side.BUY) {
+            BigDecimal release = fill.getReleaseReservedCash() != null ? fill.getReleaseReservedCash() : notional;
+            portfolio.setReservedCash(clampAtZero(portfolio.getReservedCash().subtract(release), "reservedCash", userId));
+            portfolio.setCashBalance(portfolio.getCashBalance().subtract(notional));
+            addToPosition(portfolio, fill.getInstrumentId(), fill.getSymbol(), fill.getQuantity(), fill.getPrice());
+        } else {
+            Position position = positionRepository
+                    .findByPortfolioIdAndSymbol(portfolio.getId(), fill.getSymbol())
+                    .orElseThrow(() -> new InsufficientFundsException(
+                            "SELL fill for " + fill.getSymbol() + " but no position exists"));
+
+            BigDecimal newQuantity = position.getQuantity().subtract(fill.getQuantity());
+            if (newQuantity.signum() < 0) {
+                // should be impossible with reservations in place — refuse rather than go short
+                throw new InsufficientFundsException("SELL fill exceeds position in " + fill.getSymbol());
+            }
+
+            BigDecimal pnl = fill.getPrice().subtract(position.getAverageCost())
+                    .multiply(fill.getQuantity()).setScale(SCALE, RoundingMode.HALF_UP);
+
+            position.setQuantity(newQuantity);
+            position.setReservedQuantity(clampAtZero(
+                    position.getReservedQuantity().subtract(fill.getQuantity()), "reservedQuantity", userId));
+            positionRepository.save(position);
+            deleteIfEmpty(position);
+
+            portfolio.setCashBalance(portfolio.getCashBalance().add(notional));
+            portfolio.setRealizedPnl(portfolio.getRealizedPnl().add(pnl));
+        }
+
+        return toResponse(portfolioRepository.save(portfolio));
+    }
+
+    /**
+     * Seeds or adjusts a position directly (admin / test setup). Positive quantity adds at
+     * {@code price}; negative quantity removes shares without changing the average cost.
+     */
     @Override
     @Transactional
     public PortfolioResponse updatePosition(UUID userId, UpdatePositionRequest request) {
-        Portfolio portfolio = findByUserId(userId);
+        Portfolio portfolio = lock(userId);
 
-        Position position = positionRepository
-                .findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
-                .orElse(null);
-
-        if (position == null) {
-            // new position
-            position = Position.builder()
-                    .portfolio(portfolio)
-                    .instrumentId(request.getInstrumentId())
-                    .symbol(request.getSymbol())
-                    .quantity(request.getQuantity())
-                    .averageCost(request.getPrice())
-                    .build();
+        if (request.getQuantity().signum() >= 0) {
+            addToPosition(portfolio, request.getInstrumentId(), request.getSymbol(),
+                    request.getQuantity(), request.getPrice());
         } else {
-            // existing position — recalculate average cost
-            BigDecimal existingValue = position.getAverageCost()
-                    .multiply(position.getQuantity());
-            BigDecimal newValue = request.getPrice()
-                    .multiply(request.getQuantity());
-            BigDecimal totalQuantity = position.getQuantity()
-                    .add(request.getQuantity());
-            BigDecimal newAverageCost = existingValue.add(newValue)
-                    .divide(totalQuantity, 4, RoundingMode.HALF_UP);
-
-            position.setQuantity(totalQuantity);
-            position.setAverageCost(newAverageCost);
+            Position position = positionRepository
+                    .findByPortfolioIdAndSymbol(portfolio.getId(), request.getSymbol())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Position not found for symbol: " + request.getSymbol()));
+            BigDecimal newQty = position.getQuantity().add(request.getQuantity());
+            if (newQty.compareTo(position.getReservedQuantity()) < 0) {
+                throw new InsufficientFundsException(
+                        "Cannot reduce position below shares reserved for open orders");
+            }
+            position.setQuantity(newQty);
+            positionRepository.save(position);
+            deleteIfEmpty(position);
         }
-
-        positionRepository.save(position);
-        return toResponse(portfolioRepository.findById(portfolio.getId()).orElseThrow());
+        return toResponse(portfolio);
     }
 
     @Override
     @Transactional
     public void removePosition(UUID userId, String symbol, int quantity) {
-        Portfolio portfolio = findByUserId(userId);
-
-        Position position = positionRepository
-                .findByPortfolioIdAndSymbol(portfolio.getId(), symbol)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                    "Position not found for symbol: " + symbol
-                ));
-
-        BigDecimal newQuantity = position.getQuantity()
-                .subtract(BigDecimal.valueOf(quantity));
-
-        if (newQuantity.compareTo(BigDecimal.ZERO) < 0) {
-            throw new InsufficientFundsException(
-                "Insufficient quantity. Available: " + position.getQuantity()
-            );
-        }
-
-        if (newQuantity.compareTo(BigDecimal.ZERO) == 0) {
-            positionRepository.delete(position);
-        } else {
-            position.setQuantity(newQuantity);
-            positionRepository.save(position);
-        }
+        UpdatePositionRequest req = new UpdatePositionRequest();
+        req.setSymbol(symbol);
+        req.setQuantity(BigDecimal.valueOf(quantity).negate());
+        updatePosition(userId, req);
     }
 
     // --- helpers ---
+
+    private void addToPosition(Portfolio portfolio, UUID instrumentId, String symbol,
+                               BigDecimal quantity, BigDecimal price) {
+        Position position = positionRepository
+                .findByPortfolioIdAndSymbol(portfolio.getId(), symbol)
+                .orElse(null);
+
+        if (position == null) {
+            position = Position.builder()
+                    .portfolio(portfolio)
+                    .instrumentId(instrumentId)
+                    .symbol(symbol)
+                    .quantity(quantity)
+                    .averageCost(price)
+                    .build();
+        } else {
+            BigDecimal totalQuantity = position.getQuantity().add(quantity);
+            if (totalQuantity.signum() > 0) {
+                BigDecimal totalCost = position.getAverageCost().multiply(position.getQuantity())
+                        .add(price.multiply(quantity));
+                position.setAverageCost(totalCost.divide(totalQuantity, SCALE, RoundingMode.HALF_UP));
+            }
+            position.setQuantity(totalQuantity);
+        }
+        positionRepository.save(position);
+    }
+
+    private void deleteIfEmpty(Position position) {
+        if (position.getQuantity().signum() == 0 && position.getReservedQuantity().signum() == 0) {
+            positionRepository.delete(position);
+        }
+    }
+
+    private static BigDecimal availableCash(Portfolio p) {
+        return p.getCashBalance().subtract(p.getReservedCash());
+    }
+
+    // Releases may arrive slightly larger than what's left (rounding on per-unit reservations);
+    // never let a reservation go negative.
+    private static BigDecimal clampAtZero(BigDecimal value, String field, UUID userId) {
+        if (value.signum() < 0) {
+            if (value.abs().compareTo(new BigDecimal("0.01")) > 0) {
+                log.warn("{} for user {} would go negative ({}); clamping to 0", field, userId, value);
+            }
+            return BigDecimal.ZERO;
+        }
+        return value;
+    }
+
+    private Portfolio lock(UUID userId) {
+        return portfolioRepository.findByUserIdForUpdate(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                    "Portfolio not found for user: " + userId
+                ));
+    }
 
     private Portfolio findByUserId(UUID userId) {
         return portfolioRepository.findByUserId(userId)
@@ -175,6 +317,9 @@ public class PortfolioServiceImpl implements PortfolioService {
                 .id(portfolio.getId())
                 .userId(portfolio.getUserId())
                 .cashBalance(portfolio.getCashBalance())
+                .reservedCash(portfolio.getReservedCash())
+                .availableCash(availableCash(portfolio))
+                .realizedPnl(portfolio.getRealizedPnl())
                 .currency(portfolio.getCurrency())
                 .totalMarketValue(totalMarketValue)
                 .totalUnrealizedPnl(totalPnl)
@@ -196,14 +341,14 @@ public class PortfolioServiceImpl implements PortfolioService {
         }
 
         BigDecimal marketValue = currentPrice.multiply(position.getQuantity())
-                .setScale(4, RoundingMode.HALF_UP);
+                .setScale(SCALE, RoundingMode.HALF_UP);
         BigDecimal costBasis = position.getAverageCost().multiply(position.getQuantity())
-                .setScale(4, RoundingMode.HALF_UP);
+                .setScale(SCALE, RoundingMode.HALF_UP);
         BigDecimal unrealizedPnl = marketValue.subtract(costBasis)
-                .setScale(4, RoundingMode.HALF_UP);
+                .setScale(SCALE, RoundingMode.HALF_UP);
         BigDecimal unrealizedPnlPercent = costBasis.compareTo(BigDecimal.ZERO) == 0
                 ? BigDecimal.ZERO
-                : unrealizedPnl.divide(costBasis, 4, RoundingMode.HALF_UP)
+                : unrealizedPnl.divide(costBasis, SCALE, RoundingMode.HALF_UP)
                         .multiply(new BigDecimal("100"));
 
         return PositionResponse.builder()
@@ -211,6 +356,8 @@ public class PortfolioServiceImpl implements PortfolioService {
                 .instrumentId(position.getInstrumentId())
                 .symbol(position.getSymbol())
                 .quantity(position.getQuantity())
+                .reservedQuantity(position.getReservedQuantity())
+                .availableQuantity(position.getQuantity().subtract(position.getReservedQuantity()))
                 .averageCost(position.getAverageCost())
                 .currentPrice(currentPrice)
                 .marketValue(marketValue)

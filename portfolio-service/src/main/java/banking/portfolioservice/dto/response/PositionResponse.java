@@ -17,6 +17,8 @@ public class PositionResponse {
     private UUID instrumentId;
     private String symbol;
     private BigDecimal quantity;
+    private BigDecimal reservedQuantity;
+    private BigDecimal availableQuantity;
     private BigDecimal averageCost;
     private BigDecimal currentPrice;
     private BigDecimal marketValue;

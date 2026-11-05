@@ -16,10 +16,9 @@ import banking.orderservice.exception.ResourceNotFoundException;
 import banking.orderservice.fix.FixClient;
 import banking.orderservice.repository.OrderRepository;
 import banking.orderservice.service.OrderService;
-import lombok.RequiredArgsConstructor;
+import banking.orderservice.service.OrderSettlementService;
+import feign.FeignException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -28,36 +27,46 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
-import java.util.List;
+import java.math.RoundingMode;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
+/**
+ * Order entry and cancellation.
+ *
+ * Placing an order reserves what it could spend in the portfolio first (cash for a BUY,
+ * shares for a SELL), so concurrent orders can never over-commit an account. The order is
+ * sent to the exchange only after it is committed; fills, cancels and rejects coming back
+ * are applied by {@link OrderSettlementService}.
+ */
 @Slf4j
 @Service
 public class OrderServiceImpl implements OrderService {
+
+    // MARKET buys have no price limit: reserve the current price plus this headroom
+    private static final BigDecimal MARKET_BUY_BUFFER = new BigDecimal("1.10");
 
     private final OrderRepository orderRepository;
     private final InstrumentClient instrumentClient;
     private final MarketDataClient marketDataClient;
     private final PortfolioClient portfolioClient;
     private final FixClient fixClient;
-
-
-    @Lazy
-    @Autowired
-    private OrderService self;
+    private final OrderSettlementService settlement;
 
     public OrderServiceImpl(OrderRepository orderRepository,
                             InstrumentClient instrumentClient,
                             MarketDataClient marketDataClient,
                             PortfolioClient portfolioClient,
-                            FixClient fixClient) {
+                            FixClient fixClient,
+                            OrderSettlementService settlement) {
         this.orderRepository = orderRepository;
         this.instrumentClient = instrumentClient;
         this.marketDataClient = marketDataClient;
         this.portfolioClient = portfolioClient;
         this.fixClient = fixClient;
+        this.settlement = settlement;
     }
-
 
     @Override
     @Transactional
@@ -66,48 +75,58 @@ public class OrderServiceImpl implements OrderService {
         if (!instrument.isActive()) {
             throw new OrderExecutionException("Instrument not active: " + request.getSymbol());
         }
-
-        PriceResponse price = marketDataClient.getPrice(request.getSymbol().toUpperCase());
-
-        // Use the requested price if it's a LIMIT order, otherwise use market price for estimation
-        BigDecimal referencePrice = (request.getOrderType() == OrderType.LIMIT)
-                ? request.getPrice()
-                : price.getPrice();
-
-        BigDecimal estimatedValue = referencePrice.multiply(request.getQuantity());
-
-        if (request.getSide() == OrderSide.BUY) {
-            PortfolioResponse portfolio = portfolioClient.getPortfolio(request.getUserId());
-            if (portfolio.getCashBalance().compareTo(estimatedValue) < 0) {
-                throw new InsufficientFundsException("Insufficient cash for order");
-            }
+        if (request.getOrderType() == OrderType.LIMIT
+                && (request.getPrice() == null || request.getPrice().signum() <= 0)) {
+            throw new OrderExecutionException("LIMIT orders require a positive price");
         }
 
-        Order order = Order.builder()
-                .userId(request.getUserId())
-                .portfolioId(request.getPortfolioId())
-                .instrumentId(request.getInstrumentId())
-                .symbol(request.getSymbol().toUpperCase())
-                .side(request.getSide())
-                .orderType(request.getOrderType()) // Use value from request
-                .price(request.getPrice())         // Save the limit price
-                .quantity(request.getQuantity())
-                .status(OrderStatus.EXECUTING)
-                .build();
+        String symbol = request.getSymbol().toUpperCase();
 
-        Order saved = orderRepository.save(order);
+        // 1. reserve in the portfolio (throws 400 if the user can't afford it)
+        BigDecimal reservedCash = null;
+        if (request.getSide() == OrderSide.BUY) {
+            BigDecimal unitPrice = request.getOrderType() == OrderType.LIMIT
+                    ? request.getPrice()
+                    : marketDataClient.getPrice(symbol).getPrice().multiply(MARKET_BUY_BUFFER);
+            reservedCash = unitPrice.multiply(request.getQuantity()).setScale(4, RoundingMode.HALF_UP);
+            BigDecimal amount = reservedCash;
+            reserve(() -> portfolioClient.reserveCash(request.getUserId(), new CashRequest(amount)));
+        } else {
+            reserve(() -> portfolioClient.reserveShares(request.getUserId(),
+                    new SharesRequest(symbol, request.getQuantity())));
+        }
 
-        // Send to the exchange only AFTER this transaction commits. The exchange can
-        // match and reply within microseconds; if the ExecutionReport arrives before
-        // the order row is committed, FixExecutionReportHandler can't find it and the
-        // fill is lost (order stuck in EXECUTING, portfolio never updated).
+        // 2. persist; if that fails, give the reservation straight back
+        Order saved;
+        try {
+            saved = orderRepository.save(Order.builder()
+                    .userId(request.getUserId())
+                    .portfolioId(request.getPortfolioId())
+                    .instrumentId(request.getInstrumentId())
+                    .symbol(symbol)
+                    .side(request.getSide())
+                    .orderType(request.getOrderType())
+                    .price(request.getPrice())
+                    .quantity(request.getQuantity())
+                    .reservedCash(reservedCash)
+                    .status(OrderStatus.EXECUTING)
+                    .build());
+        } catch (RuntimeException e) {
+            settlement.releaseLeftover(Order.builder()
+                    .userId(request.getUserId()).symbol(symbol).side(request.getSide())
+                    .quantity(request.getQuantity()).reservedCash(reservedCash).build());
+            throw e;
+        }
+
+        // 3. send to the exchange only AFTER this transaction commits. The exchange can
+        // match and reply within microseconds; if the ExecutionReport arrived before the
+        // order row is committed, the fill would be lost.
+        UUID orderId = saved.getId();
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
                 if (!fixClient.sendOrder(saved)) {
-                    saved.setStatus(OrderStatus.FAILED);
-                    saved.setFailureReason("Exchange connection unavailable");
-                    orderRepository.save(saved);
+                    settlement.onRejected(orderId, "Exchange connection unavailable");
                 }
             }
         });
@@ -126,75 +145,48 @@ public class OrderServiceImpl implements OrderService {
                 .map(this::toResponse);
     }
 
+    /**
+     * Requests cancellation of a working order. The order moves to PENDING_CANCEL and becomes
+     * CANCELLED only when the exchange confirms; fills that happen first are still settled.
+     */
     @Override
     @Transactional
     public OrderResponse cancelOrder(UUID orderId) {
-        Order order = findById(orderId);
+        Order order = orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found: " + orderId));
 
-        if (order.getStatus() != OrderStatus.PENDING) {
+        if (order.getStatus() != OrderStatus.EXECUTING && order.getStatus() != OrderStatus.PARTIALLY_FILLED) {
             throw new OrderExecutionException(
-                    "Only PENDING orders can be cancelled. Current status: " + order.getStatus()
-            );
+                    "Order cannot be cancelled in status " + order.getStatus());
         }
 
-        order.setStatus(OrderStatus.CANCELLED);
-        return toResponse(orderRepository.save(order));
+        order.setStatus(OrderStatus.PENDING_CANCEL);
+        Order saved = orderRepository.save(order);
+
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                if (!fixClient.cancelOrder(saved)) {
+                    settlement.onCancelRejected(orderId, "Exchange connection unavailable");
+                }
+            }
+        });
+
+        return toResponse(saved);
     }
 
     // --- private helpers ---
 
-    private void executeBuy(Order order, BigDecimal executedPrice, BigDecimal totalValue) {
-        // check cash balance
-        PortfolioResponse portfolio = portfolioClient.getPortfolio(order.getUserId());
+    private static final Pattern MESSAGE = Pattern.compile("\"message\"\\s*:\\s*\"([^\"]*)\"");
 
-        if (portfolio.getCashBalance().compareTo(totalValue) < 0) {
-            throw new InsufficientFundsException(
-                    "Insufficient cash. Required: " + totalValue +
-                            ", Available: " + portfolio.getCashBalance()
-            );
+    // portfolio-service answers 400 when funds/shares are insufficient — surface its message
+    private static void reserve(Runnable call) {
+        try {
+            call.run();
+        } catch (FeignException.BadRequest | FeignException.NotFound e) {
+            Matcher m = MESSAGE.matcher(e.contentUTF8());
+            throw new InsufficientFundsException(m.find() ? m.group(1) : "Reservation refused by portfolio");
         }
-
-        // deduct cash
-        portfolioClient.withdrawCash(order.getUserId(), new CashRequest(totalValue));
-
-        // add position
-        portfolioClient.updatePosition(order.getUserId(), new UpdatePositionRequest(
-                order.getInstrumentId(),
-                order.getSymbol(),
-                order.getQuantity(),
-                executedPrice
-        ));
-    }
-
-    private void executeSell(Order order, BigDecimal executedPrice, BigDecimal totalValue) {
-
-        // 1. check position exists
-        PortfolioResponse portfolio = portfolioClient.getPortfolio(order.getUserId());
-
-        PositionResponse position = portfolio.getPositions().stream()
-                .filter(p -> p.getSymbol().equals(order.getSymbol()))
-                .findFirst()
-                .orElseThrow(() -> new OrderExecutionException(
-                        "No position found for symbol: " + order.getSymbol()
-                ));
-
-        // 2. check sufficient quantity
-        if (position.getQuantity().compareTo(order.getQuantity()) < 0) {
-            throw new InsufficientFundsException(
-                    "Insufficient quantity. Trying to sell: " + order.getQuantity() +
-                            ", Available: " + position.getQuantity()
-            );
-        }
-
-        // 3. now safe to execute
-        portfolioClient.depositCash(order.getUserId(), new CashRequest(totalValue));
-
-        portfolioClient.updatePosition(order.getUserId(), new UpdatePositionRequest(
-                order.getInstrumentId(),
-                order.getSymbol(),
-                order.getQuantity().negate(),
-                executedPrice
-        ));
     }
 
     private Order findById(UUID id) {
@@ -214,6 +206,9 @@ public class OrderServiceImpl implements OrderService {
                 .side(order.getSide())
                 .orderType(order.getOrderType())
                 .quantity(order.getQuantity())
+                .price(order.getPrice())
+                .filledQuantity(order.getFilledQuantity())
+                .remainingQuantity(order.getRemainingQuantity())
                 .executedPrice(order.getExecutedPrice())
                 .totalValue(order.getTotalValue())
                 .status(order.getStatus())

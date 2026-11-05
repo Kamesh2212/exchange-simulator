@@ -2,6 +2,7 @@ package banking.portfolioservice.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.UpdateTimestamp;
 
@@ -30,6 +31,18 @@ public class Portfolio {
     @Column(nullable = false, precision = 19, scale = 4)
     @Builder.Default
     private BigDecimal cashBalance = BigDecimal.ZERO;
+
+    // cash earmarked for open BUY orders; available = cashBalance - reservedCash
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal reservedCash = BigDecimal.ZERO;
+
+    // profit/loss locked in by closing (selling) positions
+    @Column(nullable = false, precision = 19, scale = 4)
+    @ColumnDefault("0")
+    @Builder.Default
+    private BigDecimal realizedPnl = BigDecimal.ZERO;
 
     @Column(nullable = false)
     @Builder.Default

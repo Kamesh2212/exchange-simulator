@@ -26,9 +26,10 @@ public class OrderBook {
         orderIndex.put(entry.orderId, entry);
     }
 
-    public void cancelOrder(String orderId) {
+    /** @return the cancelled resting entry, or null if the order is not (or no longer) in the book */
+    public OrderBookEntry cancelOrder(String orderId) {
         OrderBookEntry entry = orderIndex.get(orderId);
-        if (entry == null) return;
+        if (entry == null) return null;
 
         TreeMap<BigDecimal, PriceLevel> side = entry.side == OrderSide.BUY ? bids : asks;
         PriceLevel level = side.get(entry.price);
@@ -37,6 +38,7 @@ public class OrderBook {
             cleanEmptyLevel(side, entry.price);
         }
         orderIndex.remove(orderId);
+        return entry;
     }
 
     // Called by the matching engine once the order at the head of a level is fully filled.

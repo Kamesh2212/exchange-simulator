@@ -89,11 +89,40 @@ curl localhost:8085/api/portfolio/33333333-3333-3333-3333-333333333333
 curl localhost:8087/api/market/price/TSLA
 ```
 
+## Order lifecycle
+
+```
+            place                      fills (each one settles immediately)
+  request ─────────▶ EXECUTING ──────────▶ PARTIALLY_FILLED ──────────▶ FILLED
+     │  reserve cash         │  │                 │
+     │  (BUY) or shares      │  │ DELETE          │ DELETE
+     │  (SELL) first         │  ▼                 ▼
+     ▼                       │  PENDING_CANCEL ──(exchange confirms)──▶ CANCELLED
+  400 if the account         │        └──(too late: already filled)──▶ back to working / FILLED
+  can't cover it             └──(rejected, or IOC/MARKET remainder)──▶ FAILED / CANCELLED
+```
+
+- **Reservations:** placing a BUY reserves `limit price x quantity` of cash (MARKET: current
+  price + 10%); a SELL reserves the shares. Reserved funds can't be used by another order or
+  withdrawn, so an account can never over-commit. Portfolios show `cashBalance`,
+  `reservedCash`, `availableCash`, and per position `reservedQuantity` / `availableQuantity`.
+- **Fills** settle one by one as they arrive (cash, shares, average cost, realized P&L).
+  Each carries a unique ExecID and duplicates are ignored.
+- **When an order finishes** (filled, cancelled, rejected) whatever it still had reserved is
+  released — e.g. the unused cash when a limit buy fills at a better price.
+- **No short selling** yet: you can only sell shares you hold.
+
 ## Tests
 
 ```bash
-cd ExchangeService && mvn test      # matching engine unit tests (no infrastructure needed)
+cd ExchangeService && mvn test                                   # matching engine
+cd portfolio-service && mvn test -Dtest=PortfolioServiceImplTest  # reservations, settlement, P&L
+cd order-service && mvn test -Dtest=OrderSettlementServiceTest    # order lifecycle
+python scripts/smoke_test.py                                     # end to end, needs the stack running
 ```
+
+The unit tests need no infrastructure. (The default `*ApplicationTests` context-load tests
+expect a running database.)
 
 ## Troubleshooting
 
@@ -107,10 +136,13 @@ cd ExchangeService && mvn test      # matching engine unit tests (no infrastruct
 ## Known gaps / roadmap
 
 - STOP / STOP_LIMIT orders are not implemented in the engine yet.
-- Cancels: order-service only allows cancelling `PENDING` orders, and the exchange does
-  not send a cancel acknowledgement back.
-- Partial fills are only applied to the portfolio once the order is fully `FILLED`;
-  IOC remainders are not reported back as cancelled.
+- order-service only exposes LIMIT and MARKET; IOC / FOK exist in the engine but aren't
+  offered through the REST API yet.
+- A MARKET buy that moves more than 10% beyond the current price can cost more than was
+  reserved (needs exchange-side price protection).
+- Schema changes rely on `ddl-auto: update` plus a small fix-up (`SchemaFixups`); move to
+  Flyway migrations.
+- If portfolio-service is down when a fill arrives, that fill is logged but not retried.
 - No self-trade prevention; all orders share one FIX session (single "broker").
 - Order books are in memory only — they are empty after an exchange-service restart.
 - Next: a deterministic simulation harness (simulated clock, market-maker/noise agents,
