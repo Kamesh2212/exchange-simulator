@@ -1,5 +1,7 @@
 // Thin fetch wrapper for the gateway. Errors carry the server's message for display.
-import type { Book, Candle, LeaderRow, Order, Portfolio, Quote, SimStatus, User } from './types';
+import type {
+  BacktestDetail, BacktestSummary, Book, Candle, LeaderRow, Order, Portfolio, Quote, SimStatus, StrategyDef, User,
+} from './types';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -43,4 +45,11 @@ export const api = {
   simulator: () => call<SimStatus>('/simulator/status'),
   news: (symbol: string, movePct: number) => post('/simulator/news', { symbol, movePct }),
   leaderboard: () => call<LeaderRow[]>('/leaderboard'),
+
+  strategies: () => call<StrategyDef[]>('/backtests/strategies'),
+  backtests: () => call<BacktestSummary[]>('/backtests'),
+  backtest: (id: string) => call<BacktestDetail>(`/backtests/${id}`),
+  runBacktest: (body: { strategy: string; symbol: string; durationSeconds: number; seed?: number; params: Record<string, number> }) =>
+    post<BacktestDetail>('/backtests/run', body),
+  deleteBacktest: (id: string) => call<void>(`/backtests/${id}`, { method: 'DELETE' }),
 };

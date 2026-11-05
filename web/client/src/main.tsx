@@ -9,6 +9,7 @@ import { Trade } from './pages/Trade';
 import { Portfolio } from './pages/Portfolio';
 import { Leaderboard } from './pages/Leaderboard';
 import { Market } from './pages/Market';
+import { Backtests } from './pages/Backtests';
 
 function App() {
   const { user, loading } = useAuth();
@@ -19,6 +20,7 @@ function App() {
       <Route element={<Layout />}>
         <Route index element={<Trade />} />
         <Route path="portfolio" element={<Portfolio />} />
+        <Route path="backtests" element={<Backtests />} />
         <Route path="leaderboard" element={<Leaderboard />} />
         <Route path="market" element={<Market />} />
         <Route path="*" element={<Navigate to="/" replace />} />

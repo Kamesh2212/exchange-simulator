@@ -7,6 +7,7 @@ import { useSocketStatus, usePoll } from '../lib/hooks';
 const links = [
   { to: '/', label: 'Trade' },
   { to: '/portfolio', label: 'Portfolio' },
+  { to: '/backtests', label: 'Backtests' },
   { to: '/leaderboard', label: 'Leaderboard' },
   { to: '/market', label: 'Market' },
 ];
