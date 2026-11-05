@@ -1,10 +1,8 @@
 package tradeexchange.exchangeservice.orderbook;
 
-import org.springframework.stereotype.Component;
 
 import java.util.concurrent.ConcurrentHashMap;
 
-@Component
 public class OrderBookManager {
 
     private final ConcurrentHashMap<String, OrderBook> books;

@@ -1,10 +1,8 @@
 package tradeexchange.exchangeservice.domain;
 
-import org.springframework.stereotype.Component;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-@Component
 public class SequenceNumberGenerator {
 
     private final AtomicLong orderSequence = new AtomicLong(0);

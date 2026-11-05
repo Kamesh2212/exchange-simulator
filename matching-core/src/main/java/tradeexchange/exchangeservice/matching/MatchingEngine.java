@@ -1,6 +1,5 @@
 package tradeexchange.exchangeservice.matching;
 
-import org.springframework.stereotype.Component;
 import tradeexchange.exchangeservice.domain.Enum.OrderSide;
 import tradeexchange.exchangeservice.domain.Order;
 import tradeexchange.exchangeservice.domain.Enum.OrderType;
@@ -16,7 +15,6 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-@Component
 public class MatchingEngine {
 
     private final OrderBookManager orderBookManager;
