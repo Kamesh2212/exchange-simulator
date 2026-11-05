@@ -131,6 +131,27 @@ class BacktestRunnerTest(unittest.TestCase):
         self.run_fake(s)
         self.assertEqual(s.fills, [("BUY", 10, 100.1, 10)])
 
+    def test_upload_logs_in_and_posts_the_result(self):
+        _, result, _ = self.run_fake(Recorder())
+
+        class FakeWeb:
+            def __init__(self):
+                self.calls = []
+
+            def post(self, path, body=None):
+                self.calls.append((path, body))
+                return {"name": body.get("name"), "id": "r1"} if path.endswith("/results") else {}
+
+        web = FakeWeb()
+        saved = result.upload("alice", "pw", http=web)
+        self.assertEqual(web.calls[0], ("/api/auth/login", {"username": "alice", "password": "pw"}))
+        path, body = web.calls[1]
+        self.assertEqual(path, "/api/backtests/results")
+        self.assertEqual(body["name"], "Recorder")          # defaults to the strategy class name
+        self.assertEqual(body["seed"], 42)
+        self.assertEqual(body["metrics"]["totalReturnPct"], 0.5)
+        self.assertEqual(saved["id"], "r1")
+
     def test_result_exposes_metrics_and_cleans_up(self):
         server, result, out = self.run_fake(Recorder())
         self.assertEqual(result.seed, 42)

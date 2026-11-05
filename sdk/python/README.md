@@ -39,6 +39,13 @@ result = run_backtest(BuyTheDip(), ticks=14_400, seed=42)   # one simulated hour
 print(result.total_return_pct, result.max_drawdown_pct, result.sharpe)
 ```
 
+Save a result to your account so it shows on the web app's **Backtests** page (with charts
+and side-by-side comparison):
+
+```python
+result.upload("alice", password)      # or: python -m exchange_sim backtest file.py --upload --user alice
+```
+
 Or from the command line (the file must contain one `Strategy` subclass):
 
 ```bash
