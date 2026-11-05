@@ -284,7 +284,8 @@ def scenario_market_rules(symbol, iid):
     buyer = Trader("rules-buyer", cash=5000)
 
     def rejected(order, why):
-        o = wait_status(order["id"], {"FAILED", "EXECUTING", "FILLED", "CANCELLED"})
+        # every order starts EXECUTING; wait for the exchange's answer (a final status)
+        o = wait_status(order["id"], {"FAILED", "FILLED", "CANCELLED"}, timeout=20)
         reason = o.get("failureReason") or ""
         check(o["status"] == "FAILED" and why in reason, f"{why!r}: {o['status']} - {reason}")
 
