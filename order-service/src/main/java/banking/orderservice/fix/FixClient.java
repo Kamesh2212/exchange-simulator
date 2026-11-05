@@ -1,0 +1,115 @@
+package banking.orderservice.fix;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import quickfix.*;
+import quickfix.field.*;
+import quickfix.fix44.NewOrderSingle;
+import quickfix.fix44.OrderCancelRequest;
+import banking.orderservice.entity.Order;
+import banking.orderservice.entity.enums.OrderSide;
+
+import java.math.BigDecimal;
+
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class FixClient implements Application {
+
+    @Value("${fix.session.sender-comp-id:JPMC}")
+    private String senderCompId;
+
+    @Value("${fix.session.target-comp-id:LSE}")
+    private String targetCompId;
+
+    private final FixExecutionReportHandler executionReportHandler;
+
+    private SessionID sessionId;
+
+
+    /** @return true if the order was handed to the FIX session */
+    public boolean sendOrder(Order order) {
+        if (sessionId == null) {
+            log.error("FIX session not established — cannot send order {}", order.getId());
+            return false;
+        }
+        try {
+            // Map our internal Enum to QuickFIX/J OrdType
+            char fixOrdType = order.getOrderType().name().equals("LIMIT") ? OrdType.LIMIT : OrdType.MARKET;
+
+            NewOrderSingle msg = new NewOrderSingle(
+                    new ClOrdID(order.getId().toString()),
+                    new Side(order.getSide() == OrderSide.BUY ? Side.BUY : Side.SELL),
+                    new TransactTime(),
+                    new OrdType(fixOrdType) // Use the dynamic type
+            );
+
+            msg.set(new Symbol(order.getSymbol()));
+            msg.set(new OrderQty(order.getQuantity().doubleValue()));
+            msg.set(new Account(order.getUserId().toString()));
+
+            // If it's a LIMIT order, we MUST provide the price (Tag 44)
+            if (fixOrdType == OrdType.LIMIT && order.getPrice() != null) {
+                msg.set(new Price(order.getPrice().doubleValue()));
+            }
+
+            Session.sendToTarget(msg, sessionId);
+            log.info("Sent FIX {} order {} for {} {}",
+                    order.getOrderType(), order.getId(), order.getSide(), order.getSymbol());
+            return true;
+        } catch (SessionNotFound e) {
+            log.error("FIX session not found: {}", e.getMessage());
+            return false;
+        }
+    }
+
+
+    public void cancelOrder(Order order) {
+        if (sessionId == null) return;
+        try {
+            OrderCancelRequest msg = new OrderCancelRequest(
+                new OrigClOrdID(order.getId().toString()),
+                new ClOrdID(order.getId().toString() + "-cancel"),
+                new Side(order.getSide() == OrderSide.BUY ? Side.BUY : Side.SELL),
+                new TransactTime()
+            );
+            msg.set(new Symbol(order.getSymbol()));
+            msg.set(new OrderQty(order.getQuantity().doubleValue()));
+            Session.sendToTarget(msg, sessionId);
+        } catch (SessionNotFound e) {
+            log.error("FIX session not found for cancel: {}", e.getMessage());
+        }
+    }
+
+    @Override
+    public void fromApp(Message message, SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, UnsupportedMessageType {
+        executionReportHandler.handle(message, sessionId);  // actually call it
+    }
+
+    @Override public void onLogon(SessionID sessionId) {
+        this.sessionId = sessionId;
+        log.info("FIX session established with LSE: {}", sessionId);
+    }
+
+    @Override public void onLogout(SessionID sessionId) {
+        this.sessionId = null;
+        log.warn("FIX session lost with LSE: {}", sessionId);
+    }
+
+    @Override public void onCreate(SessionID sessionId) { }
+    @Override public void toAdmin(Message message, SessionID sessionId) { }
+    @Override public void fromAdmin(Message message, SessionID sessionId)
+            throws FieldNotFound, IncorrectDataFormat, IncorrectTagValue, RejectLogon { }
+    @Override
+    public void toApp(Message message, SessionID sessionId) throws DoNotSend {
+        System.out.println("=== FIX OUTBOUND ===");
+        System.out.println("From : " + sessionId.getSenderCompID());
+        System.out.println("To   : " + sessionId.getTargetCompID());
+        System.out.println("Host : " + sessionId.getSessionQualifier());
+        System.out.println("Raw  : " + message.toString().replace('\u0001', '|'));
+        System.out.println("====================");
+    }
+}

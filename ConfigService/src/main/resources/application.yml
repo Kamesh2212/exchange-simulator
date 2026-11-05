@@ -1,0 +1,26 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-service
+  profiles:
+    active: native                  # ? switches from git to local filesystem
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: classpath:/config-repo/   # ? looks here for config files
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    root: INFO

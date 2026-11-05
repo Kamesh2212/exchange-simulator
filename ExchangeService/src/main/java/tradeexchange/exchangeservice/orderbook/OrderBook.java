@@ -1,0 +1,102 @@
+package tradeexchange.exchangeservice.orderbook;
+
+import tradeexchange.exchangeservice.domain.Enum.OrderSide;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+public class OrderBook {
+
+    private final String instrumentId;
+
+    private final TreeMap<BigDecimal, PriceLevel> bids;
+    private final TreeMap<BigDecimal, PriceLevel> asks;
+    private final HashMap<String, OrderBookEntry> orderIndex;
+
+    public OrderBook(String instrumentId) {
+        this.instrumentId = instrumentId;
+        this.bids = new TreeMap<>(Comparator.reverseOrder());
+        this.asks = new TreeMap<>();
+        this.orderIndex = new HashMap<>();
+    }
+
+    public void addOrder(OrderBookEntry entry) {
+        TreeMap<BigDecimal, PriceLevel> side = entry.side == OrderSide.BUY ? bids : asks;
+        side.computeIfAbsent(entry.price, PriceLevel::new).addOrder(entry);
+        orderIndex.put(entry.orderId, entry);
+    }
+
+    public void cancelOrder(String orderId) {
+        OrderBookEntry entry = orderIndex.get(orderId);
+        if (entry == null) return;
+
+        TreeMap<BigDecimal, PriceLevel> side = entry.side == OrderSide.BUY ? bids : asks;
+        PriceLevel level = side.get(entry.price);
+        if (level != null) {
+            level.removeOrder(orderId);
+            cleanEmptyLevel(side, entry.price);
+        }
+        orderIndex.remove(orderId);
+    }
+
+    // Called by the matching engine once the order at the head of a level is fully filled.
+    // Removes it from the queue AND the order index, and drops the level if it is now empty.
+    public void removeFilledHead(PriceLevel level) {
+        OrderBookEntry head = level.poll();
+        if (head == null) return;
+        orderIndex.remove(head.orderId);
+        TreeMap<BigDecimal, PriceLevel> side = head.side == OrderSide.BUY ? bids : asks;
+        cleanEmptyLevel(side, level.price);
+    }
+
+    public int getOrderCount() {
+        return orderIndex.size();
+    }
+
+    public PriceLevel getBestBid() {
+        if (bids.isEmpty()) return null;
+        return bids.firstEntry().getValue();
+    }
+
+    public PriceLevel getBestAsk() {
+        if (asks.isEmpty()) return null;
+        return asks.firstEntry().getValue();
+    }
+
+    public BigDecimal getBestBidPrice() {
+        if (bids.isEmpty()) return null;
+        return bids.firstKey();
+    }
+
+    public BigDecimal getBestAskPrice() {
+        if (asks.isEmpty()) return null;
+        return asks.firstKey();
+    }
+
+
+
+    // Returns ask levels sorted ascending by price (cheapest first for buy matching)
+    public List<PriceLevel> getAskLevels() {
+        return new ArrayList<>(asks.values());  // if asks is a TreeMap<BigDecimal, PriceLevel>
+    }
+
+    // Returns bid levels sorted descending by price (highest first for sell matching)
+    public List<PriceLevel> getBidLevels() {
+        return new ArrayList<>(bids.values());  // if bids is a TreeMap with reverseOrder()
+    }
+
+    public OrderBookEntry getEntry(String orderId) {
+        return orderIndex.get(orderId);
+    }
+
+    private void cleanEmptyLevel(TreeMap<BigDecimal, PriceLevel> side, BigDecimal price) {
+        PriceLevel level = side.get(price);
+        if (level != null && level.isEmpty()) {
+            side.remove(price);
+        }
+    }
+
+    public String getInstrumentId() {
+        return instrumentId;
+    }
+}

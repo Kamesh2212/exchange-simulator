@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Builds every service jar (needed before `docker compose up --build`).
+set -euo pipefail
+cd "$(dirname "$0")"
+for s in ConfigService discoveryService InstrumentService MarketDataService ExchangeService order-service portfolio-service; do
+  echo ">> building $s"
+  (cd "$s" && mvn -q package -DskipTests)
+done
+echo "all services built"

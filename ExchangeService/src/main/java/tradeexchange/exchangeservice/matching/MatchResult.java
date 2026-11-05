@@ -1,0 +1,52 @@
+package tradeexchange.exchangeservice.matching;
+
+import tradeexchange.exchangeservice.domain.Enum.OrderStatus;
+import tradeexchange.exchangeservice.domain.Order;
+import tradeexchange.exchangeservice.domain.Trade;
+
+import java.util.List;
+
+public class MatchResult {
+
+    private final Order order;
+    private final List<Trade> trades;
+    private final OrderStatus finalStatus;
+    private final String rejectReason;
+
+    private MatchResult(Order order, List<Trade> trades,
+                        OrderStatus finalStatus, String rejectReason) {
+        this.order = order;
+        this.trades = trades;
+        this.finalStatus = finalStatus;
+        this.rejectReason = rejectReason;
+    }
+
+    public static MatchResult accepted(Order order, List<Trade> trades) {
+        return new MatchResult(order, trades, OrderStatus.ACCEPTED, null);
+    }
+
+    public static MatchResult filled(Order order, List<Trade> trades) {
+        return new MatchResult(order, trades, OrderStatus.FILLED, null);
+    }
+
+    public static MatchResult partialFill(Order order, List<Trade> trades) {
+        return new MatchResult(order, trades, OrderStatus.PARTIAL_FILL, null);
+    }
+
+    public static MatchResult rejected(Order order, String reason) {
+        return new MatchResult(order, List.of(), OrderStatus.REJECTED, reason);
+    }
+
+    public boolean hasTraded() {
+        return trades != null && !trades.isEmpty();
+    }
+
+    public boolean isFullyFilled() {
+        return finalStatus == OrderStatus.FILLED;
+    }
+
+    public Order getOrder() { return order; }
+    public List<Trade> getTrades() { return trades; }
+    public OrderStatus getFinalStatus() { return finalStatus; }
+    public String getRejectReason() { return rejectReason; }
+}

@@ -1,0 +1,36 @@
+server:
+  port: 8083
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/exchangedb
+    username: ${POSTGRES_USER:exchange}
+    password: ${POSTGRES_PASSWORD:exchange}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      retries: 0
+      properties:
+        spring.json.add.type.headers: false
+        # fail fast if Kafka is down instead of blocking the matching thread.
+        # Kafka requires delivery.timeout.ms >= linger.ms + request.timeout.ms
+        max.block.ms: 500
+        request.timeout.ms: 1000
+        delivery.timeout.ms: 1500
+
+exchange:
+  disruptor:
+    ring-buffer-size: 65536
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"

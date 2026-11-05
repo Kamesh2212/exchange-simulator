@@ -1,0 +1,12 @@
+# secrets
+.env
+
+# build output / IDE
+target/
+.idea/
+*.iml
+*.zip
+
+# QuickFIX/J runtime session store / logs
+fix-store*/
+fix-logs*/
