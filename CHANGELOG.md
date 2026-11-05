@@ -11,16 +11,37 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 ## [Unreleased]
 
 Planned (Phase 4, then v1.0.0):
-- **0.6.0** — Phase 4a: maker/taker fees, tick and lot sizes, price bands, MARKET order protection.
 - **0.7.0** — Phase 4b: circuit breakers and auctions (open, after a halt, optional close).
 - **0.8.0** — Phase 4c: STOP / STOP_LIMIT orders, IOC / FOK in the REST API and web app, deeper book at startup.
 - **1.0.0** — release: README screenshots, licence, release notes.
 
+## [0.6.0] — 2026-11-05 — Phase 4a: trading costs and order rules
 ### Added
+- **Maker/taker fees** (0.02% / 0.10% of each fill's value), computed by the matching engine and
+  sent with every fill (FIX `Commission`, tag 12). order-service stores them per execution and
+  per order; portfolio-service charges them to cash and realized P&L and tracks `feesPaid`.
+  A BUY reserves its worst-case fee up front.
+- **Order rules** in the matching engine: 0.01 tick size, whole-share lots, ±10% price band
+  around the last trade, and 5% MARKET order protection (closes the gap where a MARKET buy could
+  cost more than its reservation).
+- Backtests charge the same fees and follow the same rules; results include `feesPaid`, fills
+  carry their fee, and `"fees": false` (SDK `fees=False`, CLI `--no-fees`) runs without fees.
+- Web app: fee estimate and tick check on the order ticket, fees per order, fees in the
+  portfolio's realized P&L, a Fees column on Backtests, and a **before fees** label on older runs.
+- Smoke test scenario 8 exercises tick, band, lot and MARKET protection live.
 - Versioning: `VERSION` file, this changelog, `vX.Y.Z` tags for every release so far.
+- Rules are configurable: `MAKER_FEE_RATE`, `TAKER_FEE_RATE`, `TICK_SIZE`, `LOT_SIZE`,
+  `PRICE_BAND`, `MARKET_PROTECTION`.
 
 ### Changed
+- Realized P&L is now after fees; the same strategy on the same seed returns slightly less than
+  before.
+- Flyway migrations: exchange `V3__trade_fees`, order `V3__fees`, portfolio `V2__fees`.
 - `__pycache__/` is git-ignored.
+
+### Fixed
+- Trades were stored with a 1970 `executed_at` (epoch milliseconds read as nanoseconds).
+- `build.sh` could deploy a stale matching engine: services are now built with `mvn clean package`.
 
 ## [0.5.2] — 2026-11-05 — PR #7
 ### Added
