@@ -34,7 +34,7 @@ surrounded by Spring Boot microservices for instruments, market data, orders and
 | order-service | 8084 | Order entry (REST → FIX), applies fills to portfolios |
 | portfolio-service | 8085 | Cash, positions, P&L |
 | market-data-service | 8087 | Prices from real trades (or a random walk with `MARKET_PRICE_SOURCE=mock`) |
-| market-simulator | 8090 | Simulated market participants trading over FIX |
+| market-simulator | 8090 | Simulated market participants trading over FIX, and the **backtest engine** |
 | **web** | **3000** | **The UI** — React app + Express gateway (accounts, live data over WebSocket) |
 | mongo | 27017 | UI accounts and chart candles |
 | postgres | 5433 on host | One database per service |
@@ -98,6 +98,47 @@ curl localhost:8084/api/orders/<order id>
 curl localhost:8085/api/portfolio/33333333-3333-3333-3333-333333333333
 curl localhost:8087/api/market/price/TSLA
 ```
+
+## Write and test a strategy (Python)
+
+`sdk/python` is a small Python package: write a `Strategy` once, then **backtest** it on a
+private, repeatable copy of the market, or run it **live** on your account.
+
+```python
+from exchange_sim import Strategy, run_backtest
+
+class MyStrategy(Strategy):
+    symbols = ["AAPL"]
+    def on_tick(self, ctx):
+        m = ctx.market("AAPL")
+        if ctx.position("AAPL") == 0 and m.ask and m.ask < 185:
+            ctx.buy("AAPL", 100)
+
+run_backtest(MyStrategy(), ticks=14_400, seed=42)   # one simulated hour, prints a report
+```
+
+```bash
+cd sdk/python
+python -m exchange_sim backtest examples/sma_crossover.py --seed 42
+EXCHANGE_PASSWORD=... python -m exchange_sim live examples/sma_crossover.py --user alice --duration 600
+```
+
+**How backtests work:** market-simulator builds a private market for each backtest — the real
+matching engine (`matching-core`, the same code the live exchange runs) plus the 21 simulated
+traders, seeded so the same seed gives the same market. Time only moves when the strategy
+answers, so an hour of market runs in seconds. The strategy's account follows the platform's
+rules (cash reserved for buys, no short selling). The result has return, max drawdown, Sharpe,
+volatility, win rate, an equity curve and buy-and-hold for comparison. Details and the full
+API: [sdk/python/README.md](sdk/python/README.md).
+
+REST API behind it (market-simulator, :8090):
+
+| | |
+|---|---|
+| `POST /api/backtests` `{ticks, warmupTicks, seed, startingCash}` | create; returns the first observation |
+| `POST /api/backtests/{id}/step` `{actions:[...], advance:n}` | act now, then advance *n* ticks |
+| `GET /api/backtests/{id}/result` | metrics and equity curve |
+| `DELETE /api/backtests/{id}` | discard |
 
 ## The web app (MERN)
 
@@ -199,10 +240,12 @@ and a broker that disconnects has its resting orders cancelled (cancel-on-discon
 ## Tests
 
 ```bash
-cd ExchangeService && mvn test                                   # matching engine
+cd ExchangeService && mvn test                                   # FIX routing, cancel-on-disconnect
 cd portfolio-service && mvn test -Dtest=PortfolioServiceImplTest  # reservations, settlement, P&L
 cd order-service && mvn test -Dtest=OrderSettlementServiceTest    # order lifecycle
-cd market-simulator && mvn test                                  # simulated traders and engine
+cd matching-core && mvn install                                  # matching engine (install first)
+cd market-simulator && mvn test                                  # simulated traders, backtest engine
+cd sdk/python && python -m unittest discover -s tests            # strategy SDK
 cd web/server && npm test                                        # gateway: candles, validation, live hub
 cd web/client && npm test                                        # UI: order-book maths, formatting
 python scripts/smoke_test.py                                     # end to end, needs the stack running
@@ -234,7 +277,10 @@ expect a running database.)
 - Simulated traders have no cash limits (only position limits) — they are "the rest of the
   market". Right after big news, market makers can hit their limits and one side of the book
   briefly empties.
-- The simulation runs in real time; a fast, fully deterministic backtest mode is Phase 3.
+- Backtests talk to the server once per decision over HTTP; a persistent connection would make
+  strategies that decide every tick several times faster.
+- Live strategies poll market data and their account (no streaming in the SDK yet), and see
+  each order's fills aggregated between polls.
 - Order books are in memory only — they are empty after an exchange-service restart.
 - Next: a deterministic simulation harness (simulated clock, market-maker/noise agents,
   strategy API, P&L report) and a MERN web UI for placing orders and watching P&L live.
