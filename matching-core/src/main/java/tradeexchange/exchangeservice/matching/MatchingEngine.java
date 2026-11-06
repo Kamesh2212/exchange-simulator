@@ -11,50 +11,206 @@ import tradeexchange.exchangeservice.orderbook.OrderBookManager;
 import tradeexchange.exchangeservice.orderbook.PriceLevel;
 import tradeexchange.exchangeservice.domain.SequenceNumberGenerator;
 import tradeexchange.exchangeservice.rules.MarketRules;
+import tradeexchange.exchangeservice.rules.SessionRules;
+import tradeexchange.exchangeservice.rules.TradingPhase;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.LongSupplier;
 
 public class MatchingEngine {
 
     private final OrderBookManager orderBookManager;
     private final SequenceNumberGenerator sequenceNumberGenerator;
     private final MarketRules rules;
+    private final SessionRules session;
+    private final LongSupplier clock;   // epoch ms (or simulated ms in a backtest)
 
-    /** An engine with no market rules and no fees. */
+    /** An engine with no market rules, no fees, no auctions and no circuit breakers. */
     public MatchingEngine(OrderBookManager orderBookManager,
                           SequenceNumberGenerator sequenceNumberGenerator) {
         this(orderBookManager, sequenceNumberGenerator, MarketRules.NONE);
     }
 
+    /** Market rules, continuous trading only (no auctions, no circuit breakers). */
     public MatchingEngine(OrderBookManager orderBookManager,
                           SequenceNumberGenerator sequenceNumberGenerator,
                           MarketRules rules) {
+        this(orderBookManager, sequenceNumberGenerator, rules, SessionRules.NONE, System::currentTimeMillis);
+    }
+
+    /**
+     * @param session opening auction and circuit-breaker settings
+     * @param clock   the time in milliseconds; auctions end when {@link #onTime} sees it pass their end
+     */
+    public MatchingEngine(OrderBookManager orderBookManager,
+                          SequenceNumberGenerator sequenceNumberGenerator,
+                          MarketRules rules, SessionRules session, LongSupplier clock) {
         this.orderBookManager = orderBookManager;
         this.sequenceNumberGenerator = sequenceNumberGenerator;
         this.rules = rules == null ? MarketRules.NONE : rules;
+        this.session = session == null ? SessionRules.NONE : session;
+        this.clock = clock == null ? System::currentTimeMillis : clock;
     }
 
     public MarketRules getRules() {
         return rules;
     }
 
+    public SessionRules getSessionRules() {
+        return session;
+    }
+
     public MatchResult process(Order order) {
         OrderBook book = orderBookManager.getOrCreate(order.getInstrumentId());
+        long now = clock.getAsLong();
+        start(book, now);
 
         String reason = rules.rejectReason(order, book.getLastTradePrice());
         if (reason != null) {
             return MatchResult.rejected(order, reason);
         }
+        if (book.getPhase().isAuction()) {
+            return collect(order, book, now);
+        }
 
-        return switch (effectiveType(order)) {
+        MatchResult result = switch (effectiveType(order)) {
             case LIMIT -> processLimit(order, book);
             case MARKET -> processMarket(order, book);
             case IOC -> processIOC(order, book);
             case FOK -> processFOK(order, book);
             default -> MatchResult.rejected(order, "Unsupported order type");
         };
+        if (result.hasTraded()) {
+            checkCircuitBreaker(book, result.getTrades(), now);
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ phases and auctions
+
+    /** A new instrument opens with an auction (if configured), so trading starts from a full book. */
+    private void start(OrderBook book, long now) {
+        if (book.isStarted()) return;
+        if (session.openingAuctionMs() > 0) {
+            book.setPhase(TradingPhase.OPENING_AUCTION, now + session.openingAuctionMs(), null);
+        } else {
+            book.setPhase(TradingPhase.CONTINUOUS, 0, null);
+        }
+    }
+
+    /**
+     * During an auction, LIMIT orders rest without trading; orders that must trade at once
+     * (MARKET, IOC, FOK) can't, so they are rejected with when trading resumes.
+     */
+    private MatchResult collect(Order order, OrderBook book, long now) {
+        OrderType type = effectiveType(order);
+        if (order.getPrice() == null || type == OrderType.IOC || type == OrderType.FOK) {
+            return MatchResult.rejected(order, phaseDescription(book, now)
+                    + ": only LIMIT orders are accepted until then (they trade when the auction ends)");
+        }
+        book.addOrder(new OrderBookEntry(order));
+        return MatchResult.accepted(order, new ArrayList<>());
+    }
+
+    /** E.g. "AAPL is halted (price moved 5.3% within 60 s) for another 95 s". */
+    public String phaseDescription(OrderBook book, long now) {
+        long seconds = Math.max(0, (book.getPhaseEndsAt() - now + 999) / 1000);
+        return switch (book.getPhase()) {
+            case OPENING_AUCTION -> book.getInstrumentId() + " is in its opening auction for another " + seconds + " s";
+            case HALTED -> book.getInstrumentId() + " is halted (" + book.getPhaseReason() + ") for another " + seconds + " s";
+            case CONTINUOUS -> book.getInstrumentId() + " is trading";
+        };
+    }
+
+    /**
+     * Circuit breaker: if this instrument's trades within the window span at least the
+     * configured move (high vs low), pause trading and reopen later with an auction.
+     */
+    private void checkCircuitBreaker(OrderBook book, List<Trade> trades, long now) {
+        if (!session.hasBreaker()) return;
+        var window = book.recentPrices();
+        for (Trade t : trades) window.addLast(new OrderBook.PricePoint(now, t.getExecutionPrice()));
+        while (!window.isEmpty() && window.peekFirst().at() < now - session.breakerWindowMs()) window.removeFirst();
+
+        BigDecimal low = null, high = null;
+        for (OrderBook.PricePoint p : window) {
+            if (low == null || p.price().compareTo(low) < 0) low = p.price();
+            if (high == null || p.price().compareTo(high) > 0) high = p.price();
+        }
+        if (low == null || low.signum() <= 0) return;
+        BigDecimal move = high.divide(low, 6, RoundingMode.HALF_UP).subtract(BigDecimal.ONE);
+        if (move.compareTo(session.breakerMove()) >= 0) {
+            String reason = "price moved " + move.movePointRight(2).setScale(1, RoundingMode.HALF_UP).toPlainString()
+                    + "% within " + session.breakerWindowMs() / 1000 + " s, " + low.stripTrailingZeros().toPlainString()
+                    + " to " + high.stripTrailingZeros().toPlainString();
+            book.setPhase(TradingPhase.HALTED, now + session.haltMs(), reason);
+            window.clear();
+        }
+    }
+
+    /**
+     * Ends every auction whose time is up: crossing orders trade at one price and the instrument
+     * returns to continuous trading. Call regularly (the exchange does every 250 ms; a backtest
+     * every tick). Returns one result per auction that ended, with its trades.
+     */
+    public List<AuctionResult> onTime(long now) {
+        List<AuctionResult> out = new ArrayList<>();
+        for (OrderBook book : orderBookManager.all()) {
+            if (book.getPhase().isAuction() && now >= book.getPhaseEndsAt()) {
+                out.add(uncross(book, now));
+            }
+        }
+        return out;
+    }
+
+    /** The current time on the engine's clock. */
+    public long now() {
+        return clock.getAsLong();
+    }
+
+    /** What the auction in {@code instrumentId} would trade at now, or null (not in an auction, or nothing crosses). */
+    public Uncross indicative(String instrumentId) {
+        OrderBook book = orderBookManager.get(instrumentId);
+        if (book == null || !book.getPhase().isAuction()) return null;
+        return Uncross.compute(book, book.getLastTradePrice());
+    }
+
+    private AuctionResult uncross(OrderBook book, long now) {
+        TradingPhase ended = book.getPhase();
+        Uncross u = Uncross.compute(book, book.getLastTradePrice());
+        List<Trade> trades = new ArrayList<>();
+        if (u != null) {
+            BigDecimal p = u.price();
+            while (true) {
+                PriceLevel bidLevel = book.getBestBid();
+                PriceLevel askLevel = book.getBestAsk();
+                if (bidLevel == null || askLevel == null
+                        || bidLevel.price.compareTo(p) < 0 || askLevel.price.compareTo(p) > 0) break;
+                OrderBookEntry buyer = bidLevel.peek();
+                OrderBookEntry seller = askLevel.peek();
+                BigDecimal qty = buyer.getRemainingQty().min(seller.getRemainingQty());
+
+                buyer.fill(qty, p);
+                seller.fill(qty, p);
+                bidLevel.reduceTotal(qty);
+                askLevel.reduceTotal(qty);
+                // nobody took liquidity in an auction: both sides pay the maker rate
+                trades.add(new Trade(sequenceNumberGenerator.nextTradeSequence(), book.getInstrumentId(), p, qty,
+                        snapshot(buyer, rules.fee(qty, p, true)),
+                        snapshot(seller, rules.fee(qty, p, true))));
+                if (buyer.isFilled()) book.removeFilledHead(bidLevel);
+                if (seller.isFilled()) book.removeFilledHead(askLevel);
+            }
+            book.setLastTradePrice(p);
+        }
+        book.setPhase(TradingPhase.CONTINUOUS, 0, null);
+        book.recentPrices().clear();
+        if (u != null) book.recentPrices().addLast(new OrderBook.PricePoint(now, u.price()));
+        return new AuctionResult(book.getInstrumentId(), ended,
+                u == null ? null : u.price(), u == null ? BigDecimal.ZERO : u.volume(), trades);
     }
 
     // FIX carries IOC/FOK as TimeInForce (tag 59) on a LIMIT/MARKET order, while the engine

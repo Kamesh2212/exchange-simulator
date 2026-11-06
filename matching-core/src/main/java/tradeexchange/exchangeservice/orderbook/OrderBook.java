@@ -1,6 +1,7 @@
 package tradeexchange.exchangeservice.orderbook;
 
 import tradeexchange.exchangeservice.domain.Enum.OrderSide;
+import tradeexchange.exchangeservice.rules.TradingPhase;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -122,4 +123,30 @@ public class OrderBook {
     public void setLastTradePrice(BigDecimal lastTradePrice) {
         this.lastTradePrice = lastTradePrice;
     }
-}
+
+    // ------------------------------------------------------------------ trading phase
+
+    private TradingPhase phase = TradingPhase.CONTINUOUS;
+    private long phaseEndsAt;        // epoch ms when the current auction ends (auction phases only)
+    private String phaseReason;      // why the instrument is halted
+    private boolean started;         // the engine has set up this book's first phase
+
+    // recent trade prices for the circuit breaker, oldest first
+    public record PricePoint(long at, BigDecimal price) {}
+    private final ArrayDeque<PricePoint> recentPrices = new ArrayDeque<>();
+
+    public TradingPhase getPhase() { return phase; }
+    public long getPhaseEndsAt() { return phaseEndsAt; }
+    public String getPhaseReason() { return phaseReason; }
+    public boolean isStarted() { return started; }
+
+    public void setPhase(TradingPhase phase, long endsAt, String reason) {
+        this.phase = phase;
+        this.phaseEndsAt = phase.isAuction() ? endsAt : 0;
+        this.phaseReason = reason;
+        this.started = true;
+    }
+
+    public ArrayDeque<PricePoint> recentPrices() {
+        return recentPrices;
+    }}
