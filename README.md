@@ -268,6 +268,26 @@ and a broker that disconnects has its resting orders cancelled (cancel-on-discon
 
 ## Market rules and fees
 
+### Trading phases: auctions and circuit breakers
+
+Each instrument is in one of three phases, shown on the Trade page (with a countdown and the
+indicative auction price) and in every depth update:
+
+| Phase | What happens |
+|---|---|
+| **Opening auction** (30 s from an instrument's first order) | LIMIT orders are collected without trading, even when they cross. When it ends, everything that can trade does, at **one price**: the one that trades the most shares; if several do, the one leaving the smallest buy/sell imbalance; then the one closest to the last trade; then the lower. MARKET, IOC and FOK orders are refused with the time left. This is why the simulated market now starts from a full, fair book. |
+| **Continuous** | Normal trading: each order is matched as it arrives. |
+| **Halted** (circuit breaker) | If trades within 60 s span 5% or more (high vs low), the instrument halts for 2 minutes. Orders are collected as in an auction and it reopens with one, at one price. The reason is shown, e.g. "price moved 5.1% within 60 s, 195 to 205". |
+
+Auction trades charge both sides the maker fee (nobody took liquidity). Auctions end on the
+matching thread via a timer event every 250 ms, in sequence with orders. Backtests run the same
+phases on simulated time (the 60 s default warm-up covers the opening auction). In an auction
+only the simulated market makers quote; the other traders wait for continuous trading.
+Settings: `OPENING_AUCTION_SECONDS` (0 = none), `BREAKER_MOVE` (0 = no circuit breaker),
+`BREAKER_WINDOW_SECONDS`, `HALT_SECONDS`.
+
+### Order rules and fees
+
 The matching engine (matching-core) applies the market's rules itself, so the live exchange
 and backtests always follow exactly the same ones. Rejected orders show the reason on the order.
 

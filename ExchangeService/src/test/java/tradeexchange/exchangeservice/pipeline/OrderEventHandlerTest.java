@@ -121,7 +121,41 @@ class OrderEventHandlerTest {
         cancel("nope", USERS);                              // unknown -> cancel reject, no depth
         cancel("a", SIM);                                   // removed -> depth
 
-        verify(depthPublisher, times(2)).publish(any());
+        verify(depthPublisher, times(2)).publish(any(), any());
         verify(statusPublisher).publishCancelReject(eq("nope"), any(), any(), eq(USERS));
+    }
+
+    @Test
+    void timerEndsTheOpeningAuctionAndReportsBothSidesToTheirOwnSessions() {
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1_000);
+        handler = new OrderEventHandler(
+                new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator(),
+                        tradeexchange.exchangeservice.rules.MarketRules.DEFAULT,
+                        tradeexchange.exchangeservice.rules.SessionRules.DEFAULT, clock::get),
+                statusPublisher, mock(TradePublisher.class), depthPublisher,
+                mock(TradePersistenceHandler.class), mock(OrderAuditHandler.class));
+
+        newOrder("sim-ask", SIM, OrderSide.SELL, "100", "5");
+        newOrder("user-bid", USERS, OrderSide.BUY, "101", "5");   // crosses, but the auction is on
+        assertThat(handler.trackedOrderCount()).isEqualTo(2);
+
+        OrderEvent timer = new OrderEvent();
+        timer.eventType = EventType.TIMER;
+        handler.onEvent(timer, 0, true);
+        verify(statusPublisher, never()).publishAuctionFills(any(), any());   // not over yet
+
+        clock.addAndGet(30_000);
+        timer.eventType = EventType.TIMER;   // the handler clears each event after use
+        handler.onEvent(timer, 0, true);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Function<String, SessionID>> sessionOf = ArgumentCaptor.forClass(Function.class);
+        ArgumentCaptor<tradeexchange.exchangeservice.matching.AuctionResult> auction =
+                ArgumentCaptor.forClass(tradeexchange.exchangeservice.matching.AuctionResult.class);
+        verify(statusPublisher).publishAuctionFills(auction.capture(), sessionOf.capture());
+        assertThat(auction.getValue().volume()).isEqualByComparingTo("5");
+        assertThat(handler.trackedOrderCount()).isZero();   // both fully filled, forgotten
+        // depth with the new phase is published after the uncross
+        verify(depthPublisher, atLeast(3)).publish(any(), any());
     }
 }

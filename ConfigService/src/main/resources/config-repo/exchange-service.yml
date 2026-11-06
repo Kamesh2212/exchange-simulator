@@ -43,6 +43,13 @@ exchange:
     market-protection: ${MARKET_PROTECTION:0.05}  # MARKET orders fill at most 5% beyond the last trade
     maker-fee-rate: ${MAKER_FEE_RATE:0.0002}  # 0.02% of the fill value, resting order
     taker-fee-rate: ${TAKER_FEE_RATE:0.0010}  # 0.10% of the fill value, incoming order
+  # trading phases: a new instrument opens with an auction; a sharp move halts it, then it
+  # reopens with an auction. 0 opening-auction seconds / 0 breaker move switch them off.
+  session:
+    opening-auction-seconds: ${OPENING_AUCTION_SECONDS:30}
+    breaker-move: ${BREAKER_MOVE:0.05}              # high vs low within the window
+    breaker-window-seconds: ${BREAKER_WINDOW_SECONDS:60}
+    halt-seconds: ${HALT_SECONDS:120}
 
 management:
   endpoints:

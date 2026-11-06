@@ -138,6 +138,10 @@ services:
       postgres: { condition: service_healthy }
     environment:
       <<: *service-env
+      # trading phases (see README "Market rules and fees"); the end-to-end test shortens them
+      OPENING_AUCTION_SECONDS: ${OPENING_AUCTION_SECONDS:-30}
+      HALT_SECONDS: ${HALT_SECONDS:-120}
+      BREAKER_MOVE: ${BREAKER_MOVE:-0.05}
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8083/actuator/health"]
       interval: 10s

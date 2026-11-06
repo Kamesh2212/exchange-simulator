@@ -8,6 +8,7 @@ import tradeexchange.exchangeservice.domain.SequenceNumberGenerator;
 import tradeexchange.exchangeservice.matching.MatchingEngine;
 import tradeexchange.exchangeservice.orderbook.OrderBookManager;
 import tradeexchange.exchangeservice.rules.MarketRules;
+import tradeexchange.exchangeservice.rules.SessionRules;
 
 import java.math.BigDecimal;
 
@@ -44,10 +45,27 @@ public class MatchingConfig {
         return rules;
     }
 
+    /**
+     * Opening auction and circuit breakers (exchange.session.* in the config repo). Defaults match
+     * {@link SessionRules#DEFAULT}; 0 seconds of opening auction starts trading at once, and a
+     * breaker move of 0 switches circuit breakers off.
+     */
+    @Bean
+    public SessionRules sessionRules(
+            @Value("${exchange.session.opening-auction-seconds:30}") long openingAuctionSeconds,
+            @Value("${exchange.session.breaker-move:0.05}") BigDecimal breakerMove,
+            @Value("${exchange.session.breaker-window-seconds:60}") long breakerWindowSeconds,
+            @Value("${exchange.session.halt-seconds:120}") long haltSeconds) {
+        SessionRules session = new SessionRules(openingAuctionSeconds * 1000, breakerMove,
+                breakerWindowSeconds * 1000, haltSeconds * 1000);
+        log.info("Session rules: {}", session);
+        return session;
+    }
+
     @Bean
     public MatchingEngine matchingEngine(OrderBookManager books, SequenceNumberGenerator sequences,
-                                         MarketRules rules) {
-        return new MatchingEngine(books, sequences, rules);
+                                         MarketRules rules, SessionRules session) {
+        return new MatchingEngine(books, sequences, rules, session, System::currentTimeMillis);
     }
 
     private static BigDecimal off(BigDecimal v) {

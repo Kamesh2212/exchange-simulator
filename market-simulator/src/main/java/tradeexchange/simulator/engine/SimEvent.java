@@ -9,7 +9,13 @@ public sealed interface SimEvent permits SimEvent.Depth, SimEvent.TradePrint, Si
         SimEvent.SessionReset, SimEvent.OrderDone {
 
     /** Order-book snapshot from the exchange's {@code book.depth} feed. */
-    record Depth(String symbol, List<MarketView.Level> bids, List<MarketView.Level> asks) implements SimEvent {}
+    record Depth(String symbol, List<MarketView.Level> bids, List<MarketView.Level> asks, String phase)
+            implements SimEvent {
+        /** A snapshot of an instrument trading continuously. */
+        public Depth(String symbol, List<MarketView.Level> bids, List<MarketView.Level> asks) {
+            this(symbol, bids, asks, "CONTINUOUS");
+        }
+    }
 
     /** A trade printed on the exchange (anyone's, including real users'). */
     record TradePrint(String symbol, double price, double quantity, int aggressorSign) implements SimEvent {}

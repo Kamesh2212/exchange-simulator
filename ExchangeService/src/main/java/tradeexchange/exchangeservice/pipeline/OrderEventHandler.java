@@ -4,6 +4,7 @@ import com.lmax.disruptor.EventHandler;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import quickfix.SessionID;
+import tradeexchange.exchangeservice.matching.AuctionResult;
 import tradeexchange.exchangeservice.matching.MatchResult;
 import tradeexchange.exchangeservice.matching.MatchingEngine;
 import tradeexchange.exchangeservice.domain.Enum.EventType;
@@ -64,6 +65,8 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
                 onCancel(event, sequence);
             } else if (event.eventType == EventType.SESSION_LOGOUT) {
                 onSessionLogout(event.sessionId, sequence);
+            } else if (event.eventType == EventType.TIMER) {
+                onTimer(sequence);
             }
         } catch (Exception e) {
             log.error("[seq={}] Unhandled error in OrderEventHandler — event dropped: {}",
@@ -97,6 +100,32 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
         // the book changed if the order traded or now rests in it
         if (result.hasTraded() || (book != null && book.getEntry(order.getOrderId()) != null)) {
             publishDepth(book, sequence);
+        }
+    }
+
+    /**
+     * Ends auctions whose time is up. Every order in an auction trade was resting, so each
+     * side's fill report goes to the session that placed it.
+     */
+    private void onTimer(long sequence) {
+        for (AuctionResult auction : matchingEngine.onTime(matchingEngine.now())) {
+            log.info("{} auction for {} ended: {} shares at {}", auction.ended(), auction.instrumentId(),
+                    auction.volume(), auction.price());
+            if (auction.hasTraded()) {
+                orderStatusPublisher.publishAuctionFills(auction, this::sessionOf);
+                tradePersistenceHandler.persist(auction.trades());
+                try {
+                    tradePublisher.publish(auction.trades());
+                } catch (Exception e) {
+                    log.error("[seq={}] Kafka publish failed — auction trades persisted but not streamed: {}",
+                            sequence, e.getMessage());
+                }
+                for (Trade trade : auction.trades()) {
+                    if (trade.getTaker().isFullyFilled()) orderSessions.remove(trade.getTakerOrderId());
+                    if (trade.getMaker().isFullyFilled()) orderSessions.remove(trade.getMakerOrderId());
+                }
+            }
+            publishDepth(matchingEngine.getBook(auction.instrumentId()), sequence);
         }
     }
 
@@ -153,7 +182,7 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
 
     private void publishDepth(OrderBook book, long sequence) {
         try {
-            marketDepthPublisher.publish(book);
+            marketDepthPublisher.publish(book, book == null ? null : matchingEngine.indicative(book.getInstrumentId()));
         } catch (Exception e) {
             log.error("[seq={}] Market depth publish failed: {}", sequence, e.getMessage());
         }

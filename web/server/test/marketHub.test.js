@@ -41,6 +41,20 @@ test('subscribing sends a snapshot of book and recent trades', () => {
   assert.equal(c.sent[0].trades[0].price, 100);
 });
 
+test('depth carries the trading phase and the auction indicative price', () => {
+  const hub = new MarketHub();
+  hub.onDepth({ ...depth('AAPL', 101, 99), phase: 'OPENING_AUCTION', phaseEndsAt: 5000, indicativePrice: '100.00', indicativeVolume: '40' });
+  const auction = hub.snapshot('AAPL').depth;
+  assert.equal(auction.phase, 'OPENING_AUCTION');
+  assert.equal(auction.phaseEndsAt, 5000);
+  assert.equal(auction.indicativePrice, 100);
+  assert.equal(auction.indicativeVolume, 40);
+
+  hub.onDepth(depth('AAPL', 99.9, 100.1)); // an exchange that sends no phase is trading normally
+  assert.equal(hub.snapshot('AAPL').depth.phase, 'CONTINUOUS');
+  assert.equal(hub.snapshot('MSFT').depth.phase, 'CONTINUOUS');
+});
+
 test('updates only reach clients subscribed to that symbol', () => {
   const hub = new MarketHub();
   const aapl = fakeClient();

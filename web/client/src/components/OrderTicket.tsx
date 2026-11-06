@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { estimateMarket } from '../lib/book';
 import { fmtMoney, fmtPrice, fmtQty } from '../lib/format';
 import { buyReservation, fee, MAKER_FEE_RATE, onTick, TAKER_FEE_RATE, TICK_SIZE } from '../lib/rules';
+import { inAuction } from '../lib/phase';
 import type { Book, OrderType, Portfolio, Side } from '../lib/types';
 import { ErrorNote } from './ui';
 
@@ -59,6 +60,7 @@ export function OrderTicket({ symbol, book, portfolio, pickedPrice, onPlaced }: 
 
   const problem =
     !(qty > 0) ? 'Enter a quantity'
+    : type === 'MARKET' && inAuction(book) ? 'Market orders are refused during an auction or halt: use a limit order'
     : type === 'LIMIT' && !(limit > 0) ? 'Enter a limit price'
     : type === 'LIMIT' && !onTick(limit) ? `Prices go in steps of ${fmtPrice(TICK_SIZE)}`
     : side === 'SELL' && qty > ownedAvailable ? `You can sell up to ${fmtQty(ownedAvailable)} ${symbol}`

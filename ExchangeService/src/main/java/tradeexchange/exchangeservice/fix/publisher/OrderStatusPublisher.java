@@ -8,6 +8,7 @@ import quickfix.fix44.ExecutionReport;
 import quickfix.fix44.OrderCancelReject;
 import tradeexchange.exchangeservice.domain.Enum.OrderSide;
 import tradeexchange.exchangeservice.gateway.OrderRequest;
+import tradeexchange.exchangeservice.matching.AuctionResult;
 import tradeexchange.exchangeservice.matching.MatchResult;
 import tradeexchange.exchangeservice.domain.Trade;
 import tradeexchange.exchangeservice.orderbook.OrderBookEntry;
@@ -46,6 +47,25 @@ public class OrderStatusPublisher {
         } catch (SessionNotFound e) {
             // broker disconnected between order arriving and report going out
             log.error("Session not found when publishing result: {}", e.getMessage());
+        }
+    }
+
+    /** An auction's trades: both sides were resting orders, each reported to its own broker. */
+    public void publishAuctionFills(AuctionResult auction,
+                                    java.util.function.Function<String, SessionID> sessionOf) {
+        for (Trade trade : auction.getTradesOrEmpty()) {
+            for (Trade.FillState fill : List.of(trade.getTaker(), trade.getMaker())) {
+                SessionID session = sessionOf.apply(fill.orderId());
+                if (session == null) {
+                    log.warn("No session known for order {} — auction fill report not sent", fill.orderId());
+                    continue;
+                }
+                try {
+                    sendFill(trade, fill, session);
+                } catch (SessionNotFound e) {
+                    log.error("Session {} unavailable for auction fill of {}: {}", session, fill.orderId(), e.getMessage());
+                }
+            }
         }
     }
 

@@ -128,7 +128,8 @@ def _apply(ctx: Context, obs: Dict[str, Any]) -> None:
     ctx._positions = {s: p["quantity"] for s, p in acct["positions"].items()}
     ctx._avg_cost = {s: p["averageCost"] for s, p in acct["positions"].items()}
     ctx._markets = {
-        s: Market(s, m.get("bid"), m.get("ask"), m.get("last"), m.get("bids") or [], m.get("asks") or [])
+        s: Market(s, m.get("bid"), m.get("ask"), m.get("last"), m.get("bids") or [], m.get("asks") or [],
+                  m.get("phase") or "CONTINUOUS")
         for s, m in obs["markets"].items()
     }
     ctx.open_orders = [

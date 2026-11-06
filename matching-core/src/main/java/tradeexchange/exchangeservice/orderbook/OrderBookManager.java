@@ -22,4 +22,9 @@ public class OrderBookManager {
     public boolean exists(String instrumentId) {
         return books.containsKey(instrumentId);
     }
+
+    /** Every book, e.g. to end auctions whose time is up. */
+    public java.util.Collection<OrderBook> all() {
+        return books.values();
+    }
 }

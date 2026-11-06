@@ -11,7 +11,9 @@ import tradeexchange.exchangeservice.matching.MatchingEngine;
 import tradeexchange.exchangeservice.orderbook.OrderBook;
 import tradeexchange.exchangeservice.orderbook.OrderBookManager;
 import tradeexchange.exchangeservice.orderbook.PriceLevel;
+import tradeexchange.exchangeservice.matching.AuctionResult;
 import tradeexchange.exchangeservice.rules.MarketRules;
+import tradeexchange.exchangeservice.rules.SessionRules;
 import tradeexchange.simulator.engine.EventInbox;
 import tradeexchange.simulator.engine.OrderGateway;
 import tradeexchange.simulator.engine.SimEvent;
@@ -40,7 +42,7 @@ public class LocalExchange implements OrderGateway {
     public static final String STRATEGY_ACCOUNT = "strategy";
 
     /** The public market for one symbol, as of the last change. */
-    public record Quote(List<MarketView.Level> bids, List<MarketView.Level> asks, double last) {
+    public record Quote(List<MarketView.Level> bids, List<MarketView.Level> asks, double last, String phase) {
         public double bestBid() { return bids.isEmpty() ? Double.NaN : bids.get(0).price(); }
         public double bestAsk() { return asks.isEmpty() ? Double.NaN : asks.get(0).price(); }
         public double mid() {
@@ -65,7 +67,16 @@ public class LocalExchange implements OrderGateway {
     }
 
     public LocalExchange(EventInbox agentInbox, Consumer<SimEvent> strategyEvents, MarketRules rules) {
-        this.engine = new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator(), rules);
+        this(agentInbox, strategyEvents, rules, SessionRules.NONE, () -> 0L);
+    }
+
+    /**
+     * @param session opening auction and circuit breakers, as on the live exchange
+     * @param clock   simulated time in ms; {@link #advance} ends auctions that are due
+     */
+    public LocalExchange(EventInbox agentInbox, Consumer<SimEvent> strategyEvents, MarketRules rules,
+                         SessionRules session, java.util.function.LongSupplier clock) {
+        this.engine = new MatchingEngine(new OrderBookManager(), new SequenceNumberGenerator(), rules, session, clock);
         this.agentInbox = agentInbox;
         this.strategyEvents = strategyEvents;
     }
@@ -113,6 +124,26 @@ public class LocalExchange implements OrderGateway {
         return true;
     }
 
+    /**
+     * Ends auctions whose (simulated) time is up. Both sides of every auction trade were
+     * resting orders, so each gets its fill; everyone sees the trades and the reopened book.
+     */
+    public void advance() {
+        for (AuctionResult auction : engine.onTime(engine.now())) {
+            String symbol = auction.instrumentId();
+            for (Trade t : auction.getTradesOrEmpty()) {
+                double px = t.getExecutionPrice().doubleValue();
+                double qty = t.getQuantity().doubleValue();
+                report(t.getTaker(), qty, px);
+                report(t.getMaker(), qty, px);
+                agentInbox.post(new SimEvent.TradePrint(symbol, px, qty, 0));
+                strategyEvents.accept(new SimEvent.TradePrint(symbol, px, qty, 0));
+                tradeCount++;
+            }
+            publishBook(symbol, auction.price() == null ? Double.NaN : auction.price().doubleValue());
+        }
+    }
+
     @Override
     public boolean cancel(String orderId, String symbol, Side side, BigDecimal quantity) {
         if (engine.cancel(orderId, symbol).isPresent()) {
@@ -154,8 +185,9 @@ public class LocalExchange implements OrderGateway {
         List<MarketView.Level> asks = levels(book.topAsks(DEPTH));
         Quote prev = quotes.get(symbol);
         double last = !Double.isNaN(lastTrade) ? lastTrade : prev != null ? prev.last() : Double.NaN;
-        quotes.put(symbol, new Quote(bids, asks, last));
-        agentInbox.post(new SimEvent.Depth(symbol, bids, asks));
+        String phase = book.getPhase().name();
+        quotes.put(symbol, new Quote(bids, asks, last, phase));
+        agentInbox.post(new SimEvent.Depth(symbol, bids, asks, phase));
     }
 
     private static List<MarketView.Level> levels(List<PriceLevel> levels) {
@@ -165,7 +197,7 @@ public class LocalExchange implements OrderGateway {
     }
 
     public Quote quote(String symbol) {
-        return quotes.getOrDefault(symbol, new Quote(List.of(), List.of(), Double.NaN));
+        return quotes.getOrDefault(symbol, new Quote(List.of(), List.of(), Double.NaN, "CONTINUOUS"));
     }
 
     public MarketRules rules() {

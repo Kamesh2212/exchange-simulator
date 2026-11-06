@@ -263,6 +263,11 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(Market("AAPL", last=100.5).price, 100.5)
         self.assertIsNone(Market("AAPL").price)
 
+    def test_market_phase(self):
+        self.assertTrue(Market("AAPL").is_open)
+        self.assertFalse(Market("AAPL", phase="HALTED").is_open)
+        self.assertFalse(Market("AAPL", phase="OPENING_AUCTION").is_open)
+
     def test_order_types(self):
         ctx = Context()
         self.assertEqual(ctx.buy("AAPL", 5).type, "MARKET")

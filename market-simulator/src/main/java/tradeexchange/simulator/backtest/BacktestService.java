@@ -3,6 +3,7 @@ package tradeexchange.simulator.backtest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import tradeexchange.exchangeservice.rules.MarketRules;
+import tradeexchange.exchangeservice.rules.SessionRules;
 import tradeexchange.simulator.config.SimulatorProperties;
 
 import java.util.Map;
@@ -47,7 +48,7 @@ public class BacktestService {
 
         String id = UUID.randomUUID().toString();
         MarketRules rules = Boolean.FALSE.equals(req.fees()) ? NO_FEES : MarketRules.DEFAULT;
-        BacktestSession s = new BacktestSession(id, props, seed, ticks, warmup, cash, rules);
+        BacktestSession s = new BacktestSession(id, props, seed, ticks, warmup, cash, rules, SessionRules.DEFAULT);
         sessions.put(id, s);
         log.info("Backtest {} created: {} ticks, seed {}", id, ticks, seed);
         return s;

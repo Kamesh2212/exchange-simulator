@@ -28,6 +28,12 @@ export class MarketHub {
       asks: (event.asks ?? []).map(levelOut),
       sequence: event.sequence,
       timestamp: event.timestamp,
+      // trading phase: OPENING_AUCTION | CONTINUOUS | HALTED (older exchanges send none)
+      phase: event.phase ?? 'CONTINUOUS',
+      phaseEndsAt: event.phaseEndsAt || null,
+      phaseReason: event.phaseReason ?? null,
+      indicativePrice: event.indicativePrice == null ? null : Number(event.indicativePrice),
+      indicativeVolume: event.indicativeVolume == null ? null : Number(event.indicativeVolume),
     };
     this.depth.set(snapshot.symbol, snapshot);
     this.broadcast(snapshot.symbol, { type: 'depth', ...snapshot });
@@ -65,7 +71,7 @@ export class MarketHub {
     return {
       type: 'snapshot',
       symbol,
-      depth: this.depth.get(symbol) ?? { symbol, bids: [], asks: [] },
+      depth: this.depth.get(symbol) ?? { symbol, bids: [], asks: [], phase: 'CONTINUOUS' },
       trades: this.trades.get(symbol) ?? [],
     };
   }

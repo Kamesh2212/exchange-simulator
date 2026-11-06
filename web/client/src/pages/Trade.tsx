@@ -5,6 +5,7 @@ import { fmtPct, fmtPrice, fmtQty, isWorking, tone } from '../lib/format';
 import { useMarket, usePoll } from '../lib/hooks';
 import { OrderBook } from '../components/OrderBook';
 import { OrderTicket } from '../components/OrderTicket';
+import { PhaseBanner } from '../components/PhaseBanner';
 import { OrdersTable } from '../components/Orders';
 import { PositionsTable } from '../components/Positions';
 import { PriceChart } from '../components/PriceChart';
@@ -63,6 +64,8 @@ export function Trade() {
           <Stat label="Ask" value={fmtPrice(book.asks[0]?.price)} className="text-down" hint="Lowest price a seller is asking" />
         </div>
       </div>
+
+      <PhaseBanner book={book} />
 
       {/* chart | book | ticket */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px_300px]">
