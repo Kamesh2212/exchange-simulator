@@ -10,6 +10,13 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 
 ## [Unreleased]
 
+### Changed
+- Documentation split: README.md (what it does, quick start, using the app, known limitations),
+  ARCHITECTURE.md (services, flows, engine, settlement, simulator, backtests, security),
+  CONTRIBUTING.md (setup, tests, workflow, versioning, code ground rules) and docs/TRADING.md
+  (order types, fees, rules, auctions and halts, accounts, backtest metrics). Known limitations
+  brought up to date.
+
 ## [1.0.0] — 2026-11-06 — first release
 The milestone: everything from Phase 1 (order lifecycle) to Phase 4 (market rules), released.
 
