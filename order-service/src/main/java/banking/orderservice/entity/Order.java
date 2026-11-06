@@ -51,6 +51,16 @@ public class Order {
     @Column(precision = 19, scale = 4)
     private BigDecimal price;
 
+    // STOP / STOP_LIMIT: the trade price that sets the order off
+    @Column(precision = 19, scale = 4)
+    private BigDecimal stopPrice;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    @ColumnDefault("'GTC'")
+    @Builder.Default
+    private banking.orderservice.entity.enums.TimeInForce timeInForce = banking.orderservice.entity.enums.TimeInForce.GTC;
+
     // quantity filled so far (sum of all executions)
     @Column(nullable = false, precision = 19, scale = 4)
     @ColumnDefault("0")

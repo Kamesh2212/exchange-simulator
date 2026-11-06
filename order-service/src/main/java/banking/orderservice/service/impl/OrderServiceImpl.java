@@ -10,6 +10,7 @@ import banking.orderservice.entity.Order;
 import banking.orderservice.entity.enums.OrderSide;
 import banking.orderservice.entity.enums.OrderStatus;
 import banking.orderservice.entity.enums.OrderType;
+import banking.orderservice.entity.enums.TimeInForce;
 import banking.orderservice.exception.InsufficientFundsException;
 import banking.orderservice.exception.OrderExecutionException;
 import banking.orderservice.exception.ResourceNotFoundException;
@@ -82,9 +83,16 @@ public class OrderServiceImpl implements OrderService {
         if (!instrument.isActive()) {
             throw new OrderExecutionException("Instrument not active: " + request.getSymbol());
         }
-        if (request.getOrderType() == OrderType.LIMIT
-                && (request.getPrice() == null || request.getPrice().signum() <= 0)) {
-            throw new OrderExecutionException("LIMIT orders require a positive price");
+        OrderType type = request.getOrderType();
+        if (type.hasLimitPrice() && (request.getPrice() == null || request.getPrice().signum() <= 0)) {
+            throw new OrderExecutionException(type + " orders require a positive price");
+        }
+        if (type.isStop() && (request.getStopPrice() == null || request.getStopPrice().signum() <= 0)) {
+            throw new OrderExecutionException(type + " orders require a positive stop price");
+        }
+        TimeInForce tif = request.getTimeInForce() == null ? TimeInForce.GTC : request.getTimeInForce();
+        if (tif != TimeInForce.GTC && type != OrderType.LIMIT) {
+            throw new OrderExecutionException(tif + " applies to LIMIT orders only");
         }
 
         String symbol = request.getSymbol().toUpperCase();
@@ -93,9 +101,7 @@ public class OrderServiceImpl implements OrderService {
         String reserveKey = "reserve:" + UUID.randomUUID();
         BigDecimal reservedCash = null;
         if (request.getSide() == OrderSide.BUY) {
-            BigDecimal unitPrice = request.getOrderType() == OrderType.LIMIT
-                    ? request.getPrice()
-                    : marketDataClient.getPrice(symbol).getPrice().multiply(MARKET_BUY_BUFFER);
+            BigDecimal unitPrice = buyReservationPrice(request, symbol);
             reservedCash = unitPrice.multiply(request.getQuantity())
                     .multiply(BigDecimal.ONE.add(takerFeeRate))
                     .setScale(4, RoundingMode.UP);
@@ -116,7 +122,9 @@ public class OrderServiceImpl implements OrderService {
                     .symbol(symbol)
                     .side(request.getSide())
                     .orderType(request.getOrderType())
-                    .price(request.getPrice())
+                    .price(type.hasLimitPrice() ? request.getPrice() : null)
+                    .stopPrice(type.isStop() ? request.getStopPrice() : null)
+                    .timeInForce(tif)
                     .quantity(request.getQuantity())
                     .reservedCash(reservedCash)
                     .status(OrderStatus.EXECUTING)
@@ -187,6 +195,27 @@ public class OrderServiceImpl implements OrderService {
 
     // --- private helpers ---
 
+    /**
+     * Per-share cash a BUY sets aside (before the fee buffer): its limit price; for a MARKET
+     * order the current price + 10%; for a STOP order, which becomes a MARKET order when it
+     * fires, the higher of its stop price and the current price, + 10%.
+     */
+    private BigDecimal buyReservationPrice(PlaceOrderRequest request, String symbol) {
+        return switch (request.getOrderType()) {
+            case LIMIT, STOP_LIMIT -> request.getPrice();
+            case MARKET -> marketDataClient.getPrice(symbol).getPrice().multiply(MARKET_BUY_BUFFER);
+            case STOP -> {
+                BigDecimal reference = request.getStopPrice();
+                try {
+                    reference = reference.max(marketDataClient.getPrice(symbol).getPrice());
+                } catch (RuntimeException e) {
+                    log.debug("No market price for {} yet; reserving against the stop price", symbol);
+                }
+                yield reference.multiply(MARKET_BUY_BUFFER);
+            }
+        };
+    }
+
     private static final Pattern MESSAGE = Pattern.compile("\"message\"\\s*:\\s*\"([^\"]*)\"");
 
     // portfolio-service answers 400 when funds/shares are insufficient — surface its message
@@ -217,6 +246,8 @@ public class OrderServiceImpl implements OrderService {
                 .orderType(order.getOrderType())
                 .quantity(order.getQuantity())
                 .price(order.getPrice())
+                .stopPrice(order.getStopPrice())
+                .timeInForce(order.getTimeInForce())
                 .filledQuantity(order.getFilledQuantity())
                 .remainingQuantity(order.getRemainingQuantity())
                 .executedPrice(order.getExecutedPrice())

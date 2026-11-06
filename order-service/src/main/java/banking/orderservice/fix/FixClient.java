@@ -37,8 +37,12 @@ public class FixClient implements Application {
             return false;
         }
         try {
-            // Map our internal Enum to QuickFIX/J OrdType
-            char fixOrdType = order.getOrderType().name().equals("LIMIT") ? OrdType.LIMIT : OrdType.MARKET;
+            char fixOrdType = switch (order.getOrderType()) {
+                case MARKET -> OrdType.MARKET;
+                case LIMIT -> OrdType.LIMIT;
+                case STOP -> OrdType.STOP_STOP_LOSS;
+                case STOP_LIMIT -> OrdType.STOP_LIMIT;
+            };
 
             NewOrderSingle msg = new NewOrderSingle(
                     new ClOrdID(order.getId().toString()),
@@ -51,10 +55,19 @@ public class FixClient implements Application {
             msg.set(new OrderQty(order.getQuantity().doubleValue()));
             msg.set(new Account(order.getUserId().toString()));
 
-            // If it's a LIMIT order, we MUST provide the price (Tag 44)
-            if (fixOrdType == OrdType.LIMIT && order.getPrice() != null) {
+            // LIMIT and STOP_LIMIT carry their price (tag 44); stops their trigger (StopPx, tag 99)
+            if (order.getOrderType().hasLimitPrice() && order.getPrice() != null) {
                 msg.set(new Price(order.getPrice().doubleValue()));
             }
+            if (order.getOrderType().isStop() && order.getStopPrice() != null) {
+                msg.set(new StopPx(order.getStopPrice().doubleValue()));
+            }
+            msg.set(new TimeInForce(switch (order.getTimeInForce() == null
+                    ? banking.orderservice.entity.enums.TimeInForce.GTC : order.getTimeInForce()) {
+                case GTC -> TimeInForce.GOOD_TILL_CANCEL;
+                case IOC -> TimeInForce.IMMEDIATE_OR_CANCEL;
+                case FOK -> TimeInForce.FILL_OR_KILL;
+            }));
 
             Session.sendToTarget(msg, sessionId);
             log.info("Sent FIX {} order {} for {} {}",

@@ -38,6 +38,13 @@ public class PlaceOrderRequest {
     @DecimalMin(value = "0.0", message = "Price cannot be negative")
     private BigDecimal price;
 
+    /** STOP / STOP_LIMIT: the trade price that sets the order off. */
+    @DecimalMin(value = "0.0", message = "Stop price cannot be negative")
+    private BigDecimal stopPrice;
+
+    /** LIMIT only: GTC (default), IOC or FOK. */
+    private banking.orderservice.entity.enums.TimeInForce timeInForce;
+
     @NotNull(message = "Quantity is required")
     @DecimalMin(value = "0.01", message = "Quantity must be greater than zero")
     private BigDecimal quantity;

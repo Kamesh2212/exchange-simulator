@@ -25,6 +25,8 @@ public class OrderResponse {
     private OrderType orderType;
     private BigDecimal quantity;
     private BigDecimal price;
+    private BigDecimal stopPrice;
+    private banking.orderservice.entity.enums.TimeInForce timeInForce;
     private BigDecimal filledQuantity;
     private BigDecimal remainingQuantity;
     private BigDecimal executedPrice;
