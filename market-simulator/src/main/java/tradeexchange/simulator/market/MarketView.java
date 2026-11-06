@@ -19,6 +19,7 @@ public class MarketView {
     private List<Level> bids = List.of();
     private List<Level> asks = List.of();
     private double lastTrade = Double.NaN;
+    private String phase = "CONTINUOUS";
     private long tradeCount;
     private double volume;
     private final Deque<Double> recentTrades = new ArrayDeque<>();
@@ -35,6 +36,16 @@ public class MarketView {
         this.bids = List.copyOf(bids);
         this.asks = List.copyOf(asks);
     }
+
+    /** OPENING_AUCTION, CONTINUOUS or HALTED, from the exchange's depth feed. */
+    public void onPhase(String phase) {
+        this.phase = phase == null || phase.isBlank() ? "CONTINUOUS" : phase;
+    }
+
+    public String phase() { return phase; }
+
+    /** True when orders trade as they arrive (not in an auction or a halt). */
+    public boolean isOpen() { return "CONTINUOUS".equals(phase); }
 
     public void onTrade(double price, double quantity) {
         onTrade(price, quantity, 0);

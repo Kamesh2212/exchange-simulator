@@ -1,6 +1,7 @@
 package tradeexchange.simulator.backtest;
 
 import tradeexchange.exchangeservice.rules.MarketRules;
+import tradeexchange.exchangeservice.rules.SessionRules;
 import tradeexchange.simulator.config.SimulatorProperties;
 import tradeexchange.simulator.engine.EventInbox;
 import tradeexchange.simulator.engine.OrderGateway;
@@ -28,8 +29,9 @@ public class BacktestSession {
     /** op: BUY / SELL (with type MARKET | LIMIT | IOC) or CANCEL (with orderId). */
     public record Action(String op, String symbol, String type, Double quantity, Double price, String orderId) {}
 
+    /** @param phase OPENING_AUCTION, CONTINUOUS or HALTED: MARKET / IOC orders only work when CONTINUOUS */
     public record MarketSnapshot(Double bid, Double ask, Double last, Double mid,
-                                 List<double[]> bids, List<double[]> asks) {}
+                                 List<double[]> bids, List<double[]> asks, String phase) {}
 
     public record FillReport(String orderId, String symbol, String side, double quantity, double price,
                              double fee, long tick) {}
@@ -71,16 +73,20 @@ public class BacktestSession {
     private final List<FillReport> newFills = new ArrayList<>();
     private final List<Closed> newClosed = new ArrayList<>();
     private int tick;
+    private long simMs;   // simulated time since the market opened (warm-up included)
+    private final long tickMs;
     private long orderSeq;
     private volatile long lastUsed = System.currentTimeMillis();
 
     public BacktestSession(String id, SimulatorProperties base, long seed, int ticks, int warmupTicks, double startingCash) {
-        this(id, base, seed, ticks, warmupTicks, startingCash, MarketRules.DEFAULT);
+        this(id, base, seed, ticks, warmupTicks, startingCash, MarketRules.DEFAULT, SessionRules.DEFAULT);
     }
 
+    /** @param session opening auction and circuit breakers, timed on the backtest's simulated clock */
     public BacktestSession(String id, SimulatorProperties base, long seed, int ticks, int warmupTicks, double startingCash,
-                           MarketRules rules) {
+                           MarketRules rules, SessionRules session) {
         this.id = id;
+        this.tickMs = base.tickMs();
         this.seed = seed;
         this.totalTicks = ticks;
         this.startingCash = startingCash;
@@ -90,13 +96,14 @@ public class BacktestSession {
         SimulatorProperties props = new SimulatorProperties(false, base.tickMs(), seed, base.instrumentServiceUrl(),
                 base.fix(), base.instruments(), base.news(), base.agents());
         EventInbox inbox = new EventInbox();
-        this.exchange = new LocalExchange(inbox, this::onStrategyEvent, rules);
+        this.exchange = new LocalExchange(inbox, this::onStrategyEvent, rules, session, () -> simMs);
         this.market = new SimulationEngine(props, exchange, inbox);
         this.account = new StrategyAccount(startingCash, rules.takerFeeRate().doubleValue());
         this.equity = new double[ticks + 1];
 
         // let the simulated traders build a book before the strategy arrives
-        for (int i = 0; i < warmupTicks; i++) market.tick();
+        // (the market opens with its auction during the warm-up)
+        for (int i = 0; i < warmupTicks; i++) advanceOneTick();
         for (String s : tickSizes.keySet()) startMarks.put(s, exchange.quote(s).mark());
         equity[0] = startingCash;
     }
@@ -132,11 +139,18 @@ public class BacktestSession {
 
         int n = Math.max(1, Math.min(advance, totalTicks - tick));
         for (int i = 0; i < n; i++) {
-            market.tick();
+            advanceOneTick();
             tick++;
             equity[tick] = account.equity(this::mark);
         }
         return observe(placed, rejected);
+    }
+
+    /** Simulated time moves one tick: due auctions end, then the simulated traders act. */
+    private void advanceOneTick() {
+        simMs += tickMs;
+        exchange.advance();
+        market.tick();
     }
 
     private String apply(Action a, int index, List<Placed> placed) {
@@ -215,7 +229,7 @@ public class BacktestSession {
         for (String s : tickSizes.keySet()) {
             LocalExchange.Quote q = exchange.quote(s);
             markets.put(s, new MarketSnapshot(n(q.bestBid()), n(q.bestAsk()), n(q.last()), n(q.mid()),
-                    levels(q.bids()), levels(q.asks())));
+                    levels(q.bids()), levels(q.asks()), q.phase()));
         }
         List<OrderView> open = account.working().stream()
                 .map(w -> new OrderView(w.id(), w.symbol(), w.side().name(), w.type(), n(w.price()), w.quantity(), w.remaining()))

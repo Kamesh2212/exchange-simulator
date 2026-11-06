@@ -34,7 +34,7 @@ public class MarketDataListener {
         try {
             JsonNode n = mapper.readTree(json);
             inbox.post(new SimEvent.Depth(n.path("instrumentId").asText(),
-                    levels(n.path("bids")), levels(n.path("asks"))));
+                    levels(n.path("bids")), levels(n.path("asks")), n.path("phase").asText("CONTINUOUS")));
         } catch (Exception e) {
             log.warn("Bad depth message: {}", e.getMessage());
         }

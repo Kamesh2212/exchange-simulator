@@ -140,6 +140,22 @@ class SimulationEngineTest {
     }
 
     @Test
+    void afterBigNewsInformedTradersStayInsideThePriceBand() {
+        FakeGateway gw = new FakeGateway();
+        EventInbox inbox = new EventInbox();
+        SimulationEngine engine = new SimulationEngine(props(0, 0, 0, 0, 2, 1), gw, inbox);
+        inbox.post(new SimEvent.Depth("AAPL", List.of(new MarketView.Level(99.9, 500)), List.of(new MarketView.Level(100.1, 500))));
+        inbox.post(new SimEvent.TradePrint("AAPL", 100.0, 10, 0));
+
+        engine.triggerNews("AAPL", 20);   // fair value 120: 20% above the last trade
+        engine.tick();
+
+        // a limit at ~120 would be rejected by the exchange's ±10% band; agents cap at 9%
+        assertThat(gw.orders).isNotEmpty();
+        assertThat(gw.orders).allSatisfy(o -> assertThat(o.price()).isLessThanOrEqualTo(new BigDecimal("109.00")));
+    }
+
+    @Test
     void newsMovesTheHiddenFairValue() {
         SimulationEngine engine = new SimulationEngine(props(0, 0, 0, 0, 0, 1), new FakeGateway(), new EventInbox());
 

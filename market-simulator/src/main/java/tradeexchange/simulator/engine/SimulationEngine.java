@@ -134,6 +134,9 @@ public class SimulationEngine implements OrderSender {
         Collections.shuffle(order, rng);
         for (Agent agent : order) {
             for (String symbol : instruments.keySet()) {
+                // in an auction or a halt only resting orders count: market makers quote (and
+                // set the reopening price); traders who need an immediate fill wait
+                if (!views.get(symbol).isOpen() && !(agent instanceof MarketMaker)) continue;
                 agent.onTick(context(symbol, t), this);
             }
         }
@@ -149,7 +152,10 @@ public class SimulationEngine implements OrderSender {
             switch (event) {
                 case SimEvent.Depth d -> {
                     MarketView v = views.get(d.symbol());
-                    if (v != null) v.onDepth(d.bids(), d.asks());
+                    if (v != null) {
+                        v.onDepth(d.bids(), d.asks());
+                        v.onPhase(d.phase());
+                    }
                 }
                 case SimEvent.TradePrint p -> {
                     MarketView v = views.get(p.symbol());
@@ -229,7 +235,7 @@ public class SimulationEngine implements OrderSender {
         BigDecimal px = null;
         if (kind != OrderGateway.Kind.MARKET) {
             if (!(price > 0)) return null;
-            px = price(symbol, price);
+            px = price(symbol, withinBand(symbol, price));
         }
 
         String id = "SIM-" + UUID.randomUUID();
@@ -245,6 +251,19 @@ public class SimulationEngine implements OrderSender {
         }
         ordersSent.incrementAndGet();
         return id;
+    }
+
+    /**
+     * The exchange rejects limit prices more than 10% from the last trade (price band). Keep
+     * agents just inside it, so after big news they step the price towards fair value instead
+     * of having every order rejected and the price frozen.
+     */
+    static final double MAX_DISTANCE_FROM_LAST = 0.09;
+
+    private double withinBand(String symbol, double price) {
+        double last = views.get(symbol).lastTrade();
+        if (Double.isNaN(last) || !(last > 0)) return price;
+        return Math.max(last * (1 - MAX_DISTANCE_FROM_LAST), Math.min(last * (1 + MAX_DISTANCE_FROM_LAST), price));
     }
 
     private BigDecimal price(String symbol, double price) {

@@ -32,6 +32,46 @@ class BacktestSessionTest {
         return new BacktestSession.Action("SELL", "AAPL", type, qty, price, null);
     }
 
+    // ---------------------------------------------------------------- Phase 4b: auctions
+
+    @Test
+    void theMarketOpensWithAnAuctionDuringTheWarmup() {
+        var aapl = session(7, 100).peek().markets().get("AAPL");
+        assertThat(aapl.phase()).isEqualTo("CONTINUOUS");   // 240 warm-up ticks = 60 s > 30 s auction
+        assertThat(aapl.last()).isNotNull();                 // the opening auction traded
+    }
+
+    @Test
+    void withoutWarmupTheStrategyMeetsTheOpeningAuction() {
+        BacktestSession s = new BacktestSession("t", PROPS, 7, 400, 4, 100_000);
+        assertThat(s.peek().markets().get("AAPL").phase()).isEqualTo("OPENING_AUCTION");
+
+        var obs = s.step(List.of(buy("MARKET", 1, null)), 1);
+        assertThat(obs.closed()).singleElement().satisfies(c ->
+                assertThat(c.reason()).contains("opening auction").contains("only LIMIT"));
+        assertThat(obs.account().reservedCash()).isZero();
+
+        obs = s.step(List.of(), 130);   // past the 30 s (120 ticks) auction
+        assertThat(obs.markets().get("AAPL").phase()).isEqualTo("CONTINUOUS");
+        assertThat(obs.markets().get("AAPL").last()).isNotNull();
+    }
+
+    @Test
+    void limitOrderInTheOpeningAuctionFillsAtTheUncrossPrice() {
+        BacktestSession s = new BacktestSession("t", PROPS, 7, 400, 4, 100_000);
+        // a generous bid: it crosses the market makers' offers and trades when the auction ends
+        var obs = s.step(List.of(buy("LIMIT", 5, 199.0)), 1);
+        assertThat(obs.openOrders()).hasSize(1);
+        assertThat(obs.fills()).isEmpty();
+
+        obs = s.step(List.of(), 130);
+        assertThat(obs.fills()).isNotEmpty();
+        double last = obs.fills().get(0).price();
+        assertThat(obs.fills()).allSatisfy(f -> assertThat(f.price()).isEqualTo(last));   // one price for all
+        assertThat(obs.fills()).allSatisfy(f ->
+                assertThat(f.fee()).isCloseTo(f.quantity() * f.price() * 0.0002, offset(0.0001)));   // maker rate
+    }
+
     @Test
     void warmupBuildsATwoSidedMarket() {
         var obs = session(7, 100).peek();
