@@ -101,11 +101,11 @@ app, the SDK, a compose / secrets check, and the full end-to-end run.
 6. Pull requests are merged with a **merge commit** (no squash), and **branches are kept** after
    merging so the history stays readable.
 
-Before committing, make sure no credentials slipped in:
-
-```bash
-git grep --cached -nIiE "neon\.tech|upstash\.io|npg_[A-Za-z0-9]{6,}|rediss://[^$]" -- . ':!.github'
-```
+Before committing, make sure no credentials slipped in: CI's **"Guard against committed
+secrets"** step (in `.github/workflows/ci.yml`) fails the build if known credential patterns
+appear anywhere outside `.github/`. Run the same `git grep` from that step locally on your staged
+files (add `--cached`). Don't copy the pattern into other files — the guard would match its own
+text.
 
 ## Versioning and releases
 
