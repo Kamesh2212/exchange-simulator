@@ -10,8 +10,31 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 
 ## [Unreleased]
 
-Planned:
-- **1.0.0** — release: README screenshots, licence, release notes.
+## [1.0.0] — 2026-11-06 — first release
+The milestone: everything from Phase 1 (order lifecycle) to Phase 4 (market rules), released.
+
+### Added
+- MIT `LICENSE`; `THIRD_PARTY_NOTICES.md` with the acknowledgements QuickFIX/J and TradingView
+  Lightweight Charts require, and a licence overview of the main dependencies (all permissive;
+  Hibernate 6.6 in exchange-service is LGPL 2.1, used unmodified as a library).
+- README screenshots of the Trade, Portfolio and Backtests pages (`docs/screenshots/`).
+- `license` metadata in the web app's `package.json` files and the SDK's `pyproject.toml`.
+
+### Fixed
+- The web app hid TradingView's chart attribution, which the library's licence requires: the
+  charts now show it, and a footer carries the notice and links (also the QuickFIX/J one).
+
+### What 1.0.0 contains
+- A FIX 4.4 exchange around an LMAX Disruptor matching engine: MARKET, LIMIT (GTC / IOC / FOK),
+  STOP and STOP_LIMIT; maker/taker fees; tick, lot, price-band and MARKET-protection rules;
+  opening auctions and circuit breakers.
+- Microservices for orders (reservations, reliable settlement, reconnect reconciliation),
+  portfolios (cash, positions, P&L after fees, idempotent operations), instruments and
+  trade-driven market data; Flyway migrations; localhost-only by default.
+- A self-running market of 21 simulated traders around a hidden fair value.
+- Deterministic backtests on a private copy of the market, a Python SDK (backtest and live), and
+  a MERN web app (Trade, Portfolio, Backtests, Leaderboard, Market).
+- CI with unit tests for every module and a full-stack end-to-end run on fresh databases.
 
 ## [0.8.0] — 2026-11-06 — Phase 4c: stop orders and time in force
 ### Added

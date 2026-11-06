@@ -4,8 +4,15 @@ A simulated stock exchange for testing trading strategies: users place orders wh
 live market runs, and see whether they make a profit or a loss.
 
 The core is a price-time-priority **matching engine** (LMAX Disruptor pipeline,
-per-instrument order books, LIMIT / MARKET / IOC / FOK) behind a **FIX 4.4** gateway,
-surrounded by Spring Boot microservices for instruments, market data, orders and portfolios.
+per-instrument order books, MARKET / LIMIT / IOC / FOK / STOP / STOP_LIMIT, fees, auctions and
+circuit breakers) behind a **FIX 4.4** gateway, surrounded by Spring Boot microservices for
+instruments, market data, orders and portfolios, a MERN web app and a Python strategy SDK.
+
+![Trade page: live chart, order book with simulated liquidity, and the order ticket](docs/screenshots/trade.png)
+
+| Portfolio | Backtests |
+|---|---|
+| ![Portfolio: account value, P&L after fees, positions and order history](docs/screenshots/portfolio.png) | ![Backtests: three strategies compared on the same seed](docs/screenshots/backtests.png) |
 
 ## Architecture
 
@@ -377,3 +384,10 @@ features, PATCH for bug fixes and small changes. The current version is in [`VER
 every release is a git tag `vX.Y.Z` on `main`, and [CHANGELOG.md](CHANGELOG.md) lists what each
 one changed. A release bumps `VERSION`, `web/server` and `web/client` `package.json`, and the
 SDK's `pyproject.toml` / `__version__` together. (The Maven modules stay at `0.0.1-SNAPSHOT`.)
+
+## License
+
+[MIT](LICENSE). Third-party components keep their own licences; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the required acknowledgements (QuickFIX/J,
+TradingView Lightweight Charts™, which the web app also shows in its footer). The market,
+prices and money are simulated: nothing here is investment advice.

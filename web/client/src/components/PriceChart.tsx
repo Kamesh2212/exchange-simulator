@@ -49,7 +49,7 @@ export function PriceChart({ symbol }: { symbol: string }) {
         background: { type: ColorType.Solid, color: 'transparent' },
         textColor: '#94a3b8',
         fontSize: 11,
-        attributionLogo: false,
+        attributionLogo: true,
       },
       grid: { vertLines: { color: '#1e293b' }, horzLines: { color: '#1e293b' } },
       rightPriceScale: { borderColor: '#334155' },
