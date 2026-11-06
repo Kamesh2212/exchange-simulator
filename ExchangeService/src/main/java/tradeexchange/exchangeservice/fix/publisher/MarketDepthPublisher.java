@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import tradeexchange.exchangeservice.kafka.BookDepthEvent;
+import tradeexchange.exchangeservice.matching.Uncross;
 import tradeexchange.exchangeservice.orderbook.OrderBook;
 import tradeexchange.exchangeservice.orderbook.PriceLevel;
 
@@ -33,19 +34,23 @@ public class MarketDepthPublisher {
         this.depth = depth;
     }
 
-    public void publish(OrderBook book) {
+    /** @param indicative in an auction, what it would trade at now (null otherwise) */
+    public void publish(OrderBook book, Uncross indicative) {
         if (book == null) return;
-        BookDepthEvent event = snapshot(book, depth, sequence.incrementAndGet());
+        BookDepthEvent event = snapshot(book, depth, sequence.incrementAndGet(), indicative);
         kafkaTemplate.send(TOPIC, book.getInstrumentId(), event)
                 .whenComplete((r, ex) -> {
                     if (ex != null) log.warn("Depth publish failed for {}: {}", book.getInstrumentId(), ex.getMessage());
                 });
     }
 
-    static BookDepthEvent snapshot(OrderBook book, int depth, long seq) {
+    static BookDepthEvent snapshot(OrderBook book, int depth, long seq, Uncross indicative) {
         return new BookDepthEvent(
                 book.getInstrumentId(), seq, System.currentTimeMillis(),
-                levels(book.topBids(depth)), levels(book.topAsks(depth)));
+                levels(book.topBids(depth)), levels(book.topAsks(depth)),
+                book.getPhase().name(), book.getPhaseEndsAt(), book.getPhaseReason(),
+                indicative == null ? null : indicative.price(),
+                indicative == null ? null : indicative.volume());
     }
 
     private static List<BookDepthEvent.Level> levels(List<PriceLevel> levels) {

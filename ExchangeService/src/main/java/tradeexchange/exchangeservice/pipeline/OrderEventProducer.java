@@ -17,6 +17,18 @@ public class OrderEventProducer {
         this.clock = clock;
     }
 
+    /** A clock tick for the matching thread, so auctions end on time even when no orders arrive. */
+    public void publishTimer() {
+        long sequence = ringBuffer.next();
+        try {
+            OrderEvent event = ringBuffer.get(sequence);
+            event.eventType = EventType.TIMER;
+            event.timestamp = clock.nanoTime();
+        } finally {
+            ringBuffer.publish(sequence);
+        }
+    }
+
     public void publish(OrderRequest request, EventType eventType, SessionID sessionId) {
         long sequence = ringBuffer.next();
         try {
