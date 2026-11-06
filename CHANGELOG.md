@@ -11,9 +11,37 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 ## [Unreleased]
 
 Planned (Phase 4, then v1.0.0):
-- **0.7.0** — Phase 4b: circuit breakers and auctions (open, after a halt, optional close).
 - **0.8.0** — Phase 4c: STOP / STOP_LIMIT orders, IOC / FOK in the REST API and web app, deeper book at startup.
 - **1.0.0** — release: README screenshots, licence, release notes.
+
+## [0.7.0] — 2026-11-06 — Phase 4b: auctions and circuit breakers
+### Added
+- **Trading phases** per instrument in the matching engine: opening auction, continuous, halted.
+- **Opening auction** (30 s from an instrument's first order): LIMIT orders collect without
+  trading, then uncross at one price (most volume, then smallest imbalance, then closest to the
+  last trade, then lower). MARKET / IOC / FOK are refused with the time left. The simulated
+  market now opens from a full book.
+- **Circuit breaker**: trades spanning 5% within 60 s halt the instrument for 2 minutes; it
+  reopens with an auction. The halt reason is reported.
+- Auction trades: both sides are reported to their own brokers and pay the maker fee.
+- The exchange ends auctions on the matching thread with a 250 ms TIMER event.
+- `book.depth` carries `phase`, `phaseEndsAt`, `phaseReason`, `indicativePrice`, `indicativeVolume`.
+- Web app: a phase banner on the Trade page (countdown, reason, indicative price) and MARKET
+  orders disabled while an instrument is in an auction or halted.
+- Backtests run the same phases on simulated time; market snapshots include `phase`
+  (SDK: `Market.phase`, `Market.is_open`).
+- Simulated traders: only market makers quote during an auction; the rest wait.
+- Settings: `OPENING_AUCTION_SECONDS`, `BREAKER_MOVE`, `BREAKER_WINDOW_SECONDS`, `HALT_SECONDS`.
+- Smoke test scenarios 0 (opening auction) and 9 (circuit breaker and reopening auction);
+  the end-to-end run shortens the auction to 10 s and halts to 15 s.
+
+### Changed
+- Smoke test prices keep moves under the 5% circuit breaker.
+
+### Fixed
+- Since 0.6.0, news moving fair value more than 10% froze the simulated price: informed
+  traders' limits fell outside the price band and every one was rejected. Simulated traders now
+  keep limit prices within 9% of the last trade, so the price steps towards fair value.
 
 ## [0.6.0] — 2026-11-05 — Phase 4a: trading costs and order rules
 ### Added
