@@ -76,7 +76,8 @@ def _refresh(http: Http, ctx: Context, symbols: List[str], filled: Dict[str, flo
         bids = [[l["price"], l["quantity"]] for l in depth.get("bids", [])]
         asks = [[l["price"], l["quantity"]] for l in depth.get("asks", [])]
         last = book["trades"][0]["price"] if book.get("trades") else None
-        ctx._markets[s] = Market(s, bids[0][0] if bids else None, asks[0][0] if asks else None, last, bids, asks)
+        ctx._markets[s] = Market(s, bids[0][0] if bids else None, asks[0][0] if asks else None, last, bids, asks,
+                                 depth.get("phase") or "CONTINUOUS")
 
     p = http.get("/api/portfolio")
     ctx.cash = p["cashBalance"]

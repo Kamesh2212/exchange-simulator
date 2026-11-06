@@ -4,4 +4,4 @@ from .live import run_live
 from .strategy import Context, Fill, Market, Order, Strategy
 
 __all__ = ["Strategy", "Context", "Market", "Fill", "Order", "run_backtest", "BacktestResult", "run_live"]
-__version__ = "0.6.0"
+__version__ = "0.7.0"

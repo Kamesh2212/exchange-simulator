@@ -79,10 +79,17 @@ export interface Level {
   orders: number | null;
 }
 
+export type TradingPhase = 'OPENING_AUCTION' | 'CONTINUOUS' | 'HALTED';
+
 export interface Book {
   symbol: string;
   bids: Level[];
   asks: Level[];
+  phase?: TradingPhase;
+  phaseEndsAt?: number | null; // epoch ms when the auction ends
+  phaseReason?: string | null; // why it is halted
+  indicativePrice?: number | null; // in an auction: the price it would trade at now
+  indicativeVolume?: number | null;
 }
 
 export interface Trade {

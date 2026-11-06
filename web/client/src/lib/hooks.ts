@@ -15,7 +15,8 @@ export function useMarket(symbol: string) {
         setBook(msg.depth);
         setTrades(msg.trades);
       } else if (msg.type === 'depth') {
-        setBook({ symbol: msg.symbol, bids: msg.bids, asks: msg.asks });
+        const { type: _type, ...depth } = msg;
+        setBook(depth);
       } else if (msg.type === 'trade') {
         setTrades((prev) => [msg.trade, ...prev].slice(0, 60));
       }

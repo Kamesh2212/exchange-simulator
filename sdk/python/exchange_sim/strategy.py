@@ -26,6 +26,14 @@ class Market:
     last: Optional[float] = None
     bids: List[List[float]] = field(default_factory=list)  # [[price, quantity], ...] best first
     asks: List[List[float]] = field(default_factory=list)
+    # OPENING_AUCTION, CONTINUOUS or HALTED. In an auction or halt only limit orders are
+    # accepted (they trade together when it ends); market and IOC orders are rejected.
+    phase: str = "CONTINUOUS"
+
+    @property
+    def is_open(self) -> bool:
+        """True when orders trade as they arrive (not in an auction or a halt)."""
+        return self.phase == "CONTINUOUS"
 
     @property
     def mid(self) -> Optional[float]:
