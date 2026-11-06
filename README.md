@@ -286,6 +286,22 @@ only the simulated market makers quote; the other traders wait for continuous tr
 Settings: `OPENING_AUCTION_SECONDS` (0 = none), `BREAKER_MOVE` (0 = no circuit breaker),
 `BREAKER_WINDOW_SECONDS`, `HALT_SECONDS`.
 
+### Order types
+
+| Type | What it does |
+|---|---|
+| **MARKET** | Trades now at the best prices (within the 5% MARKET protection); the rest is cancelled. |
+| **LIMIT** | Trades at your price or better. Time in force: **GTC** (default: the rest waits in the book), **IOC** (trade what you can now, cancel the rest), **FOK** (all of it now, or nothing). |
+| **STOP** | Waits, hidden, until a trade reaches the stop price (a BUY at or above it, a SELL at or below), then becomes a MARKET order. A SELL stop is a stop-loss. |
+| **STOP_LIMIT** | The same trigger, then becomes a LIMIT order at your limit price. |
+
+Stops never show in the book, are checked against the price band only when they fire, wait
+through auctions and halts (the reopening price can set them off), and fire oldest first — one
+stop's trades can set off the next. A stop already past the last trade fires on arrival.
+FIX: `OrdType` 3 / 4 with `StopPx` (tag 99); IOC / FOK as `TimeInForce` (tag 59).
+REST (`POST /api/orders` on the web gateway or order-service): `type`, `price`, `stopPrice`,
+`timeInForce`. SDK: `ctx.sell("AAPL", 10, stop=180)`, `ctx.buy("AAPL", 5, price=190, fok=True)`.
+
 ### Order rules and fees
 
 The matching engine (matching-core) applies the market's rules itself, so the live exchange
@@ -342,9 +358,6 @@ expect a running database.)
 
 ## Known gaps / roadmap
 
-- STOP / STOP_LIMIT orders are not implemented in the engine yet.
-- order-service only exposes LIMIT and MARKET; IOC / FOK exist in the engine but aren't
-  offered through the REST API yet.
 - No self-trade prevention.
 - Simulated traders have no cash limits (only position limits) — they are "the rest of the
   market". Right after big news, market makers can hit their limits and one side of the book
