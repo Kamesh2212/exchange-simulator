@@ -60,6 +60,34 @@ class OrderEventHandlerTest {
         handler.onEvent(e, 0, true);
     }
 
+    private void newStop(String id, SessionID session, OrderSide side, String stop, String qty) {
+        OrderEvent e = new OrderEvent();
+        e.eventType = EventType.NEW_ORDER;
+        e.orderId = id;
+        e.clientId = id + "-client";
+        e.instrumentId = "AAPL";
+        e.side = side;
+        e.type = OrderType.STOP;
+        e.timeInForce = TimeInForce.GTC;
+        e.stopPrice = new BigDecimal(stop);
+        e.quantity = new BigDecimal(qty);
+        e.sessionId = session;
+        handler.onEvent(e, 0, true);
+    }
+
+    @Test
+    void firedStopIsReportedToItsOwnerEvenWhenOthersTradesSetItOff() {
+        newOrder("sim-bid", SIM, OrderSide.BUY, "99", "10");     // liquidity for the stop
+        newStop("user-stop", USERS, OrderSide.SELL, "100", "5");
+        assertThat(handler.trackedOrderCount()).isEqualTo(2);       // a waiting stop is still tracked
+
+        newOrder("sim-ask", SIM, OrderSide.SELL, "100", "1");
+        newOrder("sim-buy", SIM, OrderSide.BUY, "100", "1");      // trade at 100 fires the stop
+
+        verify(statusPublisher).publish(argThat(r -> r.getOrder().getOrderId().equals("user-stop")
+                && r.getOrder().getType() == OrderType.MARKET && r.isFullyFilled()), eq(USERS), any());
+    }
+
     private void cancel(String id, SessionID session) {
         OrderEvent e = new OrderEvent();
         e.eventType = EventType.CANCEL_ORDER;

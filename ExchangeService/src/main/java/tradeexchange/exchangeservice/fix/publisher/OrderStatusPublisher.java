@@ -162,7 +162,7 @@ public class OrderStatusPublisher {
         );
         report.set(new Symbol(result.getOrder().getInstrumentId()));
         report.set(new ClOrdID(taker.orderId()));
-        report.set(new Text("Unfilled remainder cancelled (" + result.getOrder().getType() + ")"));
+        report.set(text("Unfilled remainder cancelled (" + result.getOrder().getType() + ")"));
 
         Session.sendToTarget(report, sessionId);
     }
@@ -199,7 +199,7 @@ public class OrderStatusPublisher {
 
         if (instrumentId != null) report.set(new Symbol(instrumentId));
         report.set(new ClOrdID(orderId));
-        report.set(new Text(reason != null ? reason : "Rejected"));
+        report.set(text(reason != null ? reason : "Rejected"));
 
         Session.sendToTarget(report, sessionId);
     }
@@ -239,11 +239,23 @@ public class OrderStatusPublisher {
                 new CxlRejResponseTo(CxlRejResponseTo.ORDER_CANCEL_REQUEST)
             );
             reject.set(new CxlRejReason(CxlRejReason.TOO_LATE_TO_CANCEL));
-            reject.set(new Text(reason));
+            reject.set(text(reason));
             Session.sendToTarget(reject, sessionId);
         } catch (SessionNotFound e) {
             log.error("Session not found when rejecting cancel of {}: {}", orderId, e.getMessage());
         }
+    }
+
+    /**
+     * FIX Text (tag 58) as plain ASCII. A non-ASCII character (e.g. a dash) is counted as one
+     * character but sent as several bytes, so the receiver's checksum fails and it drops the whole
+     * message: the order would never learn it was rejected.
+     */
+    static Text text(String s) {
+        String ascii = java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFKD)
+                .replace('—', '-').replace('–', '-')   // em / en dash
+                .replaceAll("[^\\x20-\\x7E]", "");
+        return new Text(ascii);
     }
 
     private static Side side(OrderSide s) {

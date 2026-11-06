@@ -13,11 +13,16 @@ public class OrderValidator {
         if (request.getQuantity() == null || request.getQuantity().compareTo(BigDecimal.ZERO) <= 0)
             return ValidationResult.reject("Quantity must be positive");
 
-        if (request.getType() == OrderType.LIMIT && request.getPrice() == null)
-            return ValidationResult.reject("LIMIT order requires a price");
+        boolean needsPrice = request.getType() == OrderType.LIMIT || request.getType() == OrderType.STOP_LIMIT;
+        if (needsPrice && request.getPrice() == null)
+            return ValidationResult.reject(request.getType() + " order requires a price");
 
-        if (request.getType() == OrderType.LIMIT && request.getPrice().compareTo(BigDecimal.ZERO) <= 0)
+        if (needsPrice && request.getPrice().compareTo(BigDecimal.ZERO) <= 0)
             return ValidationResult.reject("Price must be positive");
+
+        boolean needsStop = request.getType() == OrderType.STOP || request.getType() == OrderType.STOP_LIMIT;
+        if (needsStop && (request.getStopPrice() == null || request.getStopPrice().signum() <= 0))
+            return ValidationResult.reject(request.getType() + " order requires a stop price (StopPx) greater than zero");
 
         if (request.getInstrumentId() == null || request.getInstrumentId().isBlank())
             return ValidationResult.reject("Instrument ID required");

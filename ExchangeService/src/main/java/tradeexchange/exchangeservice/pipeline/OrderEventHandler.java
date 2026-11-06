@@ -81,9 +81,20 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
         orderSessions.put(order.getOrderId(), new Owner(event.sessionId, order.getInstrumentId()));
 
         MatchResult result = matchingEngine.process(order);
-        orderStatusPublisher.publish(result, event.sessionId, this::sessionOf);
-        orderAuditHandler.audit(result);
+        OrderBook book = matchingEngine.getBook(order.getInstrumentId());
+        boolean changed = report(result, event.sessionId, book, sequence);
+        changed |= reportTriggered(result.getTriggered(), book, sequence);
 
+        // the book changed if the order traded or now rests in it (a waiting stop is not in it)
+        if (changed || (book != null && book.getEntry(order.getOrderId()) != null)) {
+            publishDepth(book, sequence);
+        }
+    }
+
+    /** Reports one processed order to its broker, records its trades. @return true if it traded */
+    private boolean report(MatchResult result, SessionID session, OrderBook book, long sequence) {
+        orderStatusPublisher.publish(result, session, this::sessionOf);
+        orderAuditHandler.audit(result);
         if (result.hasTraded()) {
             tradePersistenceHandler.persist(result.getTrades());
             try {
@@ -93,14 +104,26 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
                         sequence, e.getMessage());
             }
         }
-
-        OrderBook book = matchingEngine.getBook(order.getInstrumentId());
         forgetFinishedOrders(result, book);
+        return result.hasTraded();
+    }
 
-        // the book changed if the order traded or now rests in it
-        if (result.hasTraded() || (book != null && book.getEntry(order.getOrderId()) != null)) {
-            publishDepth(book, sequence);
+    /** Stop orders that fired: each is reported to the broker that placed it. @return true if any traded or now rests */
+    private boolean reportTriggered(java.util.List<MatchResult> triggered, OrderBook book, long sequence) {
+        boolean changed = false;
+        for (MatchResult fired : triggered) {
+            String id = fired.getOrder().getOrderId();
+            SessionID owner = sessionOf(id);
+            log.info("Stop order {} triggered: {} as {}", id, fired.getFinalStatus(), fired.getOrder().getType());
+            if (owner == null) {
+                log.warn("No session known for triggered stop {} — report not sent", id);
+                forgetFinishedOrders(fired, book);
+            } else {
+                report(fired, owner, book, sequence);
+            }
+            changed |= fired.hasTraded() || (book != null && book.getEntry(id) != null);
         }
+        return changed;
     }
 
     /**
@@ -125,7 +148,9 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
                     if (trade.getMaker().isFullyFilled()) orderSessions.remove(trade.getMakerOrderId());
                 }
             }
-            publishDepth(matchingEngine.getBook(auction.instrumentId()), sequence);
+            OrderBook book = matchingEngine.getBook(auction.instrumentId());
+            reportTriggered(auction.triggered(), book, sequence);
+            publishDepth(book, sequence);
         }
     }
 
@@ -165,7 +190,8 @@ public class OrderEventHandler implements EventHandler<OrderEvent> {
     // drop session entries for orders that are no longer working
     private void forgetFinishedOrders(MatchResult result, OrderBook book) {
         String takerId = result.getOrder().getOrderId();
-        if (book == null || book.getEntry(takerId) == null) {
+        // still working if it rests in the book or is a stop waiting for its trigger
+        if (book == null || (book.getEntry(takerId) == null && !book.hasStop(takerId))) {
             orderSessions.remove(takerId);
         }
         for (Trade trade : result.getTrades()) {
