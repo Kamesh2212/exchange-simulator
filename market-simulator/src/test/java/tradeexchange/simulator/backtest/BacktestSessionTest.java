@@ -32,6 +32,67 @@ class BacktestSessionTest {
         return new BacktestSession.Action("SELL", "AAPL", type, qty, price, null);
     }
 
+    // ---------------------------------------------------------------- Phase 4c: order types
+
+    private static BacktestSession.Action stop(String op, String type, double qty, Double price, double stopPrice) {
+        return new BacktestSession.Action(op, "AAPL", type, qty, price, null, stopPrice);
+    }
+
+    @Test
+    void stopLossWaitsHiddenAndCanBeCancelled() {
+        BacktestSession s = session(7, 100);
+        s.step(List.of(buy("MARKET", 10, null)), 1);
+        double last = s.peek().markets().get("AAPL").last();
+
+        var obs = s.step(List.of(stop("SELL", "STOP", 10, null, Math.floor(last * 0.95))), 1);   // 5% below
+        String id = obs.placed().get(0).orderId();
+        assertThat(obs.openOrders()).singleElement().satisfies(o -> {
+            assertThat(o.type()).isEqualTo("STOP");
+            assertThat(o.stopPrice()).isEqualTo(Math.floor(last * 0.95));
+        });
+        assertThat(obs.account().positions().get("AAPL").available()).isZero();   // shares held for it
+
+        obs = s.step(List.of(new BacktestSession.Action("CANCEL", null, null, null, null, id)), 1);
+        assertThat(obs.closed()).singleElement().satisfies(c -> assertThat(c.orderId()).isEqualTo(id));
+        assertThat(obs.account().positions().get("AAPL").available()).isEqualTo(10);
+    }
+
+    @Test
+    void buyStopAlreadyThroughItsPriceFiresAsAMarketOrder() {
+        BacktestSession s = session(7, 100);
+        double last = s.peek().markets().get("AAPL").last();
+        var obs = s.step(List.of(stop("BUY", "STOP", 5, null, Math.floor(last * 0.99))), 1);
+
+        assertThat(obs.rejected()).isEmpty();
+        assertThat(obs.fills()).isNotEmpty();
+        assertThat(obs.account().positions().get("AAPL").quantity()).isEqualTo(5);
+        assertThat(obs.account().reservedCash()).isZero();
+    }
+
+    @Test
+    void fokFillsCompletelyOrNotAtAll() {
+        BacktestSession s = session(7, 100);
+        double ask = s.peek().markets().get("AAPL").ask();
+
+        var big = s.step(List.of(buy("FOK", 100_000_000, ask)), 1);
+        assertThat(big.rejected()).singleElement().satisfies(r -> assertThat(r.reason()).contains("Insufficient"));
+
+        var tooMuch = s.step(List.of(buy("FOK", 400, ask)), 1);   // more than is offered at the ask
+        assertThat(tooMuch.fills()).isEmpty();
+        assertThat(tooMuch.closed()).singleElement().satisfies(c -> assertThat(c.reason()).contains("FOK"));
+        assertThat(tooMuch.account().reservedCash()).isZero();
+
+        double ask2 = s.peek().markets().get("AAPL").ask();
+        var one = s.step(List.of(buy("FOK", 1, ask2)), 1);
+        assertThat(one.fills()).singleElement().satisfies(f -> assertThat(f.quantity()).isEqualTo(1));
+    }
+
+    @Test
+    void stopOrdersNeedAStopPrice() {
+        var obs = session(7, 100).step(List.of(buy("STOP", 1, null)), 1);
+        assertThat(obs.rejected()).singleElement().satisfies(r -> assertThat(r.reason()).contains("stopPrice"));
+    }
+
     // ---------------------------------------------------------------- Phase 4b: auctions
 
     @Test

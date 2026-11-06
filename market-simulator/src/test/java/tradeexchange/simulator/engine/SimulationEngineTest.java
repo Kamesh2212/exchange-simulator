@@ -54,13 +54,16 @@ class SimulationEngineTest {
 
         engine.tick();
 
-        assertThat(gw.orders).hasSize(4);
+        assertThat(gw.orders).hasSize(8);   // 2 market makers x (inner + outer quote) x 2 sides
         assertThat(gw.orders).allMatch(o -> o.kind() == OrderGateway.Kind.LIMIT);
         assertThat(gw.orders).filteredOn(o -> o.side() == Side.BUY)
                 .allMatch(o -> o.price().compareTo(new BigDecimal("100.00")) < 0);
         assertThat(gw.orders).filteredOn(o -> o.side() == Side.SELL)
                 .allMatch(o -> o.price().compareTo(new BigDecimal("100.00")) > 0);
         assertThat(gw.orders).allMatch(o -> o.price().scale() == 2);
+        // each market maker's outer quote sits behind its inner one: depth beyond the best price
+        var bids = gw.orders.stream().filter(o -> o.side() == Side.BUY).map(FakeGateway.Sent::price).sorted().toList();
+        assertThat(bids.get(0)).isLessThan(bids.get(bids.size() - 1));
     }
 
     @Test
@@ -72,7 +75,7 @@ class SimulationEngineTest {
         engine.tick();
         engine.tick();
 
-        assertThat(gw.orders).hasSize(2);
+        assertThat(gw.orders).hasSize(4);
         assertThat(gw.cancels).isEmpty();
     }
 
@@ -119,8 +122,8 @@ class SimulationEngineTest {
         gw.orders.forEach(o -> inbox.post(new SimEvent.OrderDone(o.id(), true, "test")));
         engine.tick();   // market maker sees no quotes and re-quotes
 
-        assertThat(engine.status().rejects()).isEqualTo(2);
-        assertThat(gw.orders).hasSize(4);
+        assertThat(engine.status().rejects()).isEqualTo(4);
+        assertThat(gw.orders).hasSize(8);
     }
 
     @Test
@@ -177,7 +180,7 @@ class SimulationEngineTest {
 
         engine.stop();
 
-        assertThat(gw.cancels).hasSize(6);
+        assertThat(gw.cancels).hasSize(12);
         assertThat(engine.isRunning()).isFalse();
     }
 

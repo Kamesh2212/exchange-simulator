@@ -37,6 +37,7 @@ public class StrategyAccount {
         final double quantity;
         double remaining;
         final double reservedPerUnit; // BUY: cash reserved per share
+        double stopPrice = Double.NaN; // STOP / STOP_LIMIT: the trigger
 
         Working(String id, String symbol, Side side, String type, double price, double quantity, double reservedPerUnit) {
             this.id = id;
@@ -56,6 +57,7 @@ public class StrategyAccount {
         public double price() { return price; }
         public double quantity() { return quantity; }
         public double remaining() { return remaining; }
+        public double stopPrice() { return stopPrice; }
     }
 
     private final double takerFeeRate;
@@ -83,8 +85,28 @@ public class StrategyAccount {
      * @param reference current price, used to reserve for MARKET buys
      */
     public String reserve(String id, String symbol, Side side, String type, double price, double quantity, double reference) {
+        return reserve(id, symbol, side, type, price, Double.NaN, quantity, reference);
+    }
+
+    /**
+     * @param stopPrice STOP / STOP_LIMIT trigger. A STOP buy becomes a MARKET order when it fires,
+     *                  so it reserves like one, against the higher of its stop and the current price.
+     */
+    public String reserve(String id, String symbol, Side side, String type, double price, double stopPrice,
+                          double quantity, double reference) {
+        String error = reserveFunds(id, symbol, side, type, price, stopPrice, quantity, reference);
+        Working w = working.get(id);
+        if (error == null && w != null) w.stopPrice = stopPrice;
+        return error;
+    }
+
+    private String reserveFunds(String id, String symbol, Side side, String type, double price, double stopPrice,
+                                double quantity, double reference) {
         if (side == Side.BUY) {
-            double unit = ("MARKET".equals(type) ? reference * MARKET_BUY_BUFFER : price) * (1 + takerFeeRate);
+            double marketLike = "STOP".equals(type)
+                    ? Math.max(stopPrice, Double.isNaN(reference) ? stopPrice : reference) : reference;
+            boolean noLimit = "MARKET".equals(type) || "STOP".equals(type);
+            double unit = (noLimit ? marketLike * MARKET_BUY_BUFFER : price) * (1 + takerFeeRate);
             if (!(unit > 0)) return "No market price for " + symbol + " yet";
             double need = unit * quantity;
             if (need > availableCash() + 1e-9) {

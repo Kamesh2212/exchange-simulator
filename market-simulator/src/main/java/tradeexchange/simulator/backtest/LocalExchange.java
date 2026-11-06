@@ -90,6 +90,12 @@ public class LocalExchange implements OrderGateway {
     @Override
     public boolean newOrder(String orderId, String account, String symbol, Side side, Kind kind,
                             BigDecimal price, BigDecimal quantity) {
+        return newOrder(orderId, account, symbol, side, kind, price, null, quantity);
+    }
+
+    @Override
+    public boolean newOrder(String orderId, String account, String symbol, Side side, Kind kind,
+                            BigDecimal price, BigDecimal stopPrice, BigDecimal quantity) {
         if (STRATEGY_ACCOUNT.equals(account)) strategyOrders.add(orderId);
 
         Order order = new Order();
@@ -97,14 +103,36 @@ public class LocalExchange implements OrderGateway {
         order.setClientId(account);
         order.setInstrumentId(symbol);
         order.setSide(side == Side.BUY ? OrderSide.BUY : OrderSide.SELL);
-        order.setType(kind == Kind.MARKET ? OrderType.MARKET : OrderType.LIMIT);
-        order.setTimeInForce(kind == Kind.IOC ? TimeInForce.IOC : TimeInForce.GTC);
-        order.setPrice(kind == Kind.MARKET ? null : price);
+        order.setType(switch (kind) {
+            case MARKET -> OrderType.MARKET;
+            case STOP -> OrderType.STOP;
+            case STOP_LIMIT -> OrderType.STOP_LIMIT;
+            default -> OrderType.LIMIT;
+        });
+        order.setTimeInForce(kind == Kind.IOC ? TimeInForce.IOC : kind == Kind.FOK ? TimeInForce.FOK : TimeInForce.GTC);
+        order.setPrice(kind == Kind.MARKET || kind == Kind.STOP ? null : price);
+        order.setStopPrice(stopPrice);
         order.setQuantity(quantity);
         order.setRemainingQty(quantity);
 
         MatchResult result = engine.process(order);
+        handle(symbol, result);
+        for (MatchResult fired : result.getTriggered()) handle(symbol, fired);
+        publishBook(symbol, lastTradeOf(result));
+        return true;
+    }
 
+    private static double lastTradeOf(MatchResult result) {
+        MatchResult latest = result;
+        for (MatchResult fired : result.getTriggered()) if (fired.hasTraded()) latest = fired;
+        return latest.hasTraded()
+                ? latest.getTrades().get(latest.getTrades().size() - 1).getExecutionPrice().doubleValue()
+                : Double.NaN;
+    }
+
+    /** Reports one processed order's trades (both sides) and, if it stopped working, that it is done. */
+    private void handle(String symbol, MatchResult result) {
+        String orderId = result.getOrder().getOrderId();
         for (Trade t : result.getTrades()) {
             double px = t.getExecutionPrice().doubleValue();
             double qty = t.getQuantity().doubleValue();
@@ -120,8 +148,6 @@ public class LocalExchange implements OrderGateway {
             case PARTIAL_FILL -> { if (result.isRemainderCancelled()) done(orderId, false, "remainder cancelled"); }
             default -> { }
         }
-        publishBook(symbol, result.hasTraded() ? result.getTrades().get(result.getTrades().size() - 1).getExecutionPrice().doubleValue() : Double.NaN);
-        return true;
     }
 
     /**
@@ -140,6 +166,7 @@ public class LocalExchange implements OrderGateway {
                 strategyEvents.accept(new SimEvent.TradePrint(symbol, px, qty, 0));
                 tradeCount++;
             }
+            for (MatchResult fired : auction.triggered()) handle(symbol, fired);
             publishBook(symbol, auction.price() == null ? Double.NaN : auction.price().doubleValue());
         }
     }
