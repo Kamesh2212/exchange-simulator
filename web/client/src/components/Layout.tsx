@@ -74,6 +74,18 @@ export function Layout() {
       <main className="mx-auto w-full max-w-[1600px] flex-1 p-4">
         <Outlet />
       </main>
+      <footer className="mx-auto w-full max-w-[1600px] px-4 pb-4 text-[11px] leading-relaxed text-slate-600">
+        Exchange Simulator · MIT License · Play money only, not investment advice.{' '}
+        Charts: TradingView Lightweight Charts™, Copyright (c) 2025 TradingView, Inc.{' '}
+        <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer" className="underline hover:text-slate-400">
+          tradingview.com
+        </a>
+        {' '}· FIX engine: this product includes software developed by quickfixengine.org (
+        <a href="http://www.quickfixengine.org/" target="_blank" rel="noreferrer" className="underline hover:text-slate-400">
+          quickfixengine.org
+        </a>
+        ).
+      </footer>
     </div>
   );
 }
