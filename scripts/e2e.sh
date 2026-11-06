@@ -9,6 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PROJECT=${E2E_PROJECT:-exchange-e2e}
+# shorter auctions and halts so the auction / circuit-breaker scenarios don't wait minutes
+export OPENING_AUCTION_SECONDS=${OPENING_AUCTION_SECONDS:-10}
+export HALT_SECONDS=${HALT_SECONDS:-15}
 # python3 on Linux/macOS; on Windows "python3" can be a Microsoft Store stub, so test it
 if python3 -c "" >/dev/null 2>&1; then PY=python3; else PY=python; fi
 compose() { docker compose -p "$PROJECT" "$@"; }
