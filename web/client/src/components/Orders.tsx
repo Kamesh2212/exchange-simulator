@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api';
 import { fmtMoney, fmtPrice, fmtQty, isWorking, statusLabel } from '../lib/format';
+import { typeLabel } from '../lib/orderForm';
 import type { Order } from '../lib/types';
 import { Empty, SideBadge } from './ui';
 
@@ -60,9 +61,12 @@ export function OrdersTable({ orders, onChange, compact = false }: {
             <tr key={o.id} className="border-t border-slate-800/70 text-right">
               <td className="px-4 py-1.5 text-left font-sans font-semibold text-slate-200">{o.symbol}</td>
               <td className="px-2 py-1.5 text-left"><SideBadge side={o.side} /></td>
-              {!compact && <td className="px-2 py-1.5 text-left font-sans text-slate-400">{o.orderType}</td>}
+              {!compact && <td className="px-2 py-1.5 text-left font-sans text-slate-400">{typeLabel(o)}</td>}
               <td className="px-2 py-1.5 text-slate-300">{fmtQty(o.filledQuantity)} / {fmtQty(o.quantity)}</td>
-              <td className="px-2 py-1.5 text-slate-400">{o.price ? fmtPrice(o.price) : 'market'}</td>
+              <td className="px-2 py-1.5 text-slate-400" title={o.stopPrice ? `Waits for a trade at ${fmtPrice(o.stopPrice)}` : undefined}>
+                {o.price ? fmtPrice(o.price) : 'market'}
+                {compact && o.stopPrice ? <span className="text-amber-300"> · stop {fmtPrice(o.stopPrice)}</span> : null}
+              </td>
               <td className="px-2 py-1.5 text-slate-200">{fmtPrice(o.executedPrice)}</td>
               {!compact && <td className="px-2 py-1.5 text-slate-400">{o.feesPaid ? fmtMoney(o.feesPaid) : '—'}</td>}
               <td className={`px-2 py-1.5 text-left font-sans ${STATUS_TONE[o.status] ?? 'text-slate-300'}`} title={o.failureReason ?? undefined}>

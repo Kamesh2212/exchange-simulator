@@ -1,7 +1,8 @@
 // Shapes returned by the gateway (web/server) — mirrors the Java services' JSON.
 
 export type Side = 'BUY' | 'SELL';
-export type OrderType = 'MARKET' | 'LIMIT';
+export type OrderType = 'MARKET' | 'LIMIT' | 'STOP' | 'STOP_LIMIT';
+export type TimeInForce = 'GTC' | 'IOC' | 'FOK';
 export type OrderStatus =
   | 'PENDING'
   | 'EXECUTING'
@@ -53,6 +54,8 @@ export interface Order {
   orderType: OrderType;
   quantity: number;
   price: number | null;
+  stopPrice?: number | null;
+  timeInForce?: TimeInForce | null;
   filledQuantity: number;
   remainingQuantity: number;
   executedPrice: number | null;

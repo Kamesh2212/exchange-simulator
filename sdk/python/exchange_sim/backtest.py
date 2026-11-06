@@ -112,6 +112,8 @@ def _action(o: Order) -> Dict[str, Any]:
     a: Dict[str, Any] = {"op": o.side, "symbol": o.symbol, "type": o.type, "quantity": o.quantity}
     if o.price is not None:
         a["price"] = o.price
+    if o.stop is not None:
+        a["stopPrice"] = o.stop
     return a
 
 

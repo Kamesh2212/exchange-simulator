@@ -230,7 +230,8 @@ class LiveRunnerTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             run_live(s, "u", "p", duration=3, interval=1, http=server,
                      sleep=lambda dt: t.__setitem__(0, t[0] + dt), clock=lambda: t[0])
-        self.assertEqual(server.posted[0], {"symbol": "AAPL", "side": "BUY", "type": "LIMIT", "quantity": 3, "price": 100.1})
+        self.assertEqual(server.posted[0], {"symbol": "AAPL", "side": "BUY", "type": "LIMIT", "quantity": 3,
+                                             "timeInForce": "IOC", "price": 100.1})
         self.assertEqual(s.fills, [(3, 100.1)])
 
     def test_live_rejections_are_logged_not_raised(self):
@@ -262,6 +263,29 @@ class ContextTest(unittest.TestCase):
         self.assertEqual(m.spread, 2.0)
         self.assertEqual(Market("AAPL", last=100.5).price, 100.5)
         self.assertIsNone(Market("AAPL").price)
+
+    def test_every_order_type_maps_to_both_apis(self):
+        from exchange_sim.live import _live_order
+        from exchange_sim.backtest import _action
+        ctx = Context()
+        cases = {
+            "MARKET": ctx.buy("AAPL", 1),
+            "LIMIT": ctx.buy("AAPL", 1, price=100),
+            "IOC": ctx.buy("AAPL", 1, price=100, ioc=True),
+            "FOK": ctx.sell("AAPL", 1, price=100, fok=True),
+            "STOP": ctx.sell("AAPL", 1, stop=95),
+            "STOP_LIMIT": ctx.sell("AAPL", 1, price=94.5, stop=95),
+        }
+        for t, o in cases.items():
+            self.assertEqual(o.type, t)
+        self.assertEqual(_action(cases["STOP_LIMIT"])["stopPrice"], 95)
+        self.assertEqual(_live_order(cases["FOK"]), {"symbol": "AAPL", "side": "SELL", "type": "LIMIT",
+                                                     "quantity": 1, "timeInForce": "FOK", "price": 100})
+        self.assertEqual(_live_order(cases["STOP"])["type"], "STOP")
+        with self.assertRaises(ValueError):
+            ctx.buy("AAPL", 1, ioc=True)
+        with self.assertRaises(ValueError):
+            ctx.buy("AAPL", 1, price=100, ioc=True, stop=99)
 
     def test_market_phase(self):
         self.assertTrue(Market("AAPL").is_open)
