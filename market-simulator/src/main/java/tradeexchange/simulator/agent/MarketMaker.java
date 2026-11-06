@@ -20,12 +20,15 @@ public class MarketMaker extends Agent {
     final int maxSize;
     final double flowTicksPerShare;
     final double maxFlowShiftTicks;
+    // a second, larger quote further from the touch, so the book has depth behind the best price
+    final int depthTicks;
+    private final java.util.Map<String, Integer> layerOf = new java.util.HashMap<>();   // order id -> 0 inner, 1 outer
 
     public MarketMaker(String id, Random rng) {
         super(id, rng);
         this.halfSpreadTicks = between(2, 5);
         this.requoteTicks = 2;
-        this.maxInventory = 400;
+        this.maxInventory = 600;
         this.skewTicksPerUnit = 0.02;   // 50 shares of inventory shift quotes by one tick
         this.minSize = 20;
         this.maxSize = 100;
@@ -35,6 +38,7 @@ public class MarketMaker extends Agent {
         // shift, so the effect compounds — too strong and the market runs away from value
         this.flowTicksPerShare = 0.005 + rng.nextDouble() * 0.01;
         this.maxFlowShiftTicks = 20;
+        this.depthTicks = between(3, 6);
     }
 
     @Override
@@ -56,12 +60,23 @@ public class MarketMaker extends Agent {
         double ask = ctx.round(ref + half * ctx.tickSize() - skew);
         if (ask <= bid) ask = bid + ctx.tickSize();
 
-        quote(ctx, out, Side.BUY, bid, inventory < maxInventory);
-        quote(ctx, out, Side.SELL, ask, inventory > -maxInventory);
+        // forget layers of orders that are no longer working (filled / cancelled)
+        java.util.Set<String> open = new java.util.HashSet<>();
+        account.openOrders().forEach(o -> open.add(o.id));
+        layerOf.keySet().retainAll(open);
+
+        double depth = depthTicks * ctx.tickSize();
+        quote(ctx, out, Side.BUY, bid, inventory < maxInventory, 0, minSize, maxSize);
+        quote(ctx, out, Side.SELL, ask, inventory > -maxInventory, 0, minSize, maxSize);
+        quote(ctx, out, Side.BUY, ctx.round(bid - depth), inventory < maxInventory, 1, 2 * minSize, 2 * maxSize);
+        quote(ctx, out, Side.SELL, ctx.round(ask + depth), inventory > -maxInventory, 1, 2 * minSize, 2 * maxSize);
     }
 
-    private void quote(TickContext ctx, OrderSender out, Side side, double price, boolean allowed) {
-        var existing = working(ctx.symbol(), side);
+    private void quote(TickContext ctx, OrderSender out, Side side, double price, boolean allowed,
+                       int layer, int minQty, int maxQty) {
+        var existing = working(ctx.symbol(), side).stream()
+                .filter(o -> layerOf.getOrDefault(o.id, 0) == layer)
+                .toList();
         if (!allowed || price <= 0) {
             existing.forEach(o -> cancel(out, o));
             return;
@@ -71,7 +86,8 @@ public class MarketMaker extends Agent {
                 || Math.abs(existing.get(0).price - price) >= requoteTicks * ctx.tickSize() - 1e-9;
         if (stale) {
             existing.forEach(o -> cancel(out, o));
-            out.limit(this, ctx.symbol(), side, price, between(minSize, maxSize));
+            String id = out.limit(this, ctx.symbol(), side, price, between(minQty, maxQty));
+            if (id != null) layerOf.put(id, layer);
         }
     }
 }

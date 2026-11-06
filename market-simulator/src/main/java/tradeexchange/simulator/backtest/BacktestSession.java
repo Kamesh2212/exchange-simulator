@@ -27,7 +27,16 @@ public class BacktestSession {
     // ---------------------------------------------------------------- API shapes
 
     /** op: BUY / SELL (with type MARKET | LIMIT | IOC) or CANCEL (with orderId). */
-    public record Action(String op, String symbol, String type, Double quantity, Double price, String orderId) {}
+    /**
+     * op: BUY / SELL with type MARKET | LIMIT | IOC | FOK | STOP | STOP_LIMIT, or CANCEL with orderId.
+     * LIMIT / IOC / FOK / STOP_LIMIT need a price; STOP / STOP_LIMIT need a stopPrice.
+     */
+    public record Action(String op, String symbol, String type, Double quantity, Double price, String orderId,
+                         Double stopPrice) {
+        public Action(String op, String symbol, String type, Double quantity, Double price, String orderId) {
+            this(op, symbol, type, quantity, price, orderId, null);
+        }
+    }
 
     /** @param phase OPENING_AUCTION, CONTINUOUS or HALTED: MARKET / IOC orders only work when CONTINUOUS */
     public record MarketSnapshot(Double bid, Double ask, Double last, Double mid,
@@ -38,7 +47,7 @@ public class BacktestSession {
 
     public record Closed(String orderId, String reason) {}
 
-    public record OrderView(String orderId, String symbol, String side, String type, Double price,
+    public record OrderView(String orderId, String symbol, String side, String type, Double price, Double stopPrice,
                             double quantity, double remaining) {}
 
     public record PositionView(double quantity, double available, double averageCost) {}
@@ -169,28 +178,33 @@ public class BacktestSession {
         BigDecimal tickSize = tickSizes.get(symbol);
         if (tickSize == null) return "Unknown symbol " + a.symbol() + " (trading: " + tickSizes.keySet() + ")";
         String type = a.type() == null ? "MARKET" : a.type().toUpperCase(Locale.ROOT);
-        if (!Set.of("MARKET", "LIMIT", "IOC").contains(type)) return "type must be MARKET, LIMIT or IOC";
+        if (!Set.of("MARKET", "LIMIT", "IOC", "FOK", "STOP", "STOP_LIMIT").contains(type)) {
+            return "type must be MARKET, LIMIT, IOC, FOK, STOP or STOP_LIMIT";
+        }
         double qty = a.quantity() == null ? 0 : Math.floor(a.quantity());
         if (qty < 1) return "quantity must be a whole number >= 1";
         Double price = null;
-        if (!type.equals("MARKET")) {
+        if (!type.equals("MARKET") && !type.equals("STOP")) {
             if (a.price() == null || !(a.price() > 0)) return type + " orders need a price > 0";
             price = BigDecimal.valueOf(a.price()).divide(tickSize, 0, RoundingMode.HALF_UP).multiply(tickSize).doubleValue();
+        }
+        Double stop = null;
+        if (type.startsWith("STOP")) {
+            if (a.stopPrice() == null || !(a.stopPrice() > 0)) return type + " orders need a stopPrice > 0";
+            stop = BigDecimal.valueOf(a.stopPrice()).divide(tickSize, 0, RoundingMode.HALF_UP).multiply(tickSize).doubleValue();
         }
 
         Side side = op.equals("BUY") ? Side.BUY : Side.SELL;
         String orderId = "BT-" + (++orderSeq);
-        String error = account.reserve(orderId, symbol, side, type, price == null ? Double.NaN : price, qty, mark(symbol));
+        String error = account.reserve(orderId, symbol, side, type, price == null ? Double.NaN : price,
+                stop == null ? Double.NaN : stop, qty, mark(symbol));
         if (error != null) return error;
 
         placed.add(new Placed(index, orderId));
-        OrderGateway.Kind kind = switch (type) {
-            case "LIMIT" -> OrderGateway.Kind.LIMIT;
-            case "IOC" -> OrderGateway.Kind.IOC;
-            default -> OrderGateway.Kind.MARKET;
-        };
+        OrderGateway.Kind kind = OrderGateway.Kind.valueOf(type);
         exchange.newOrder(orderId, LocalExchange.STRATEGY_ACCOUNT, symbol, side, kind,
                 price == null ? null : BigDecimal.valueOf(price).setScale(tickSize.scale(), RoundingMode.HALF_UP),
+                stop == null ? null : BigDecimal.valueOf(stop).setScale(tickSize.scale(), RoundingMode.HALF_UP),
                 BigDecimal.valueOf(qty));
         return null;
     }
@@ -232,7 +246,8 @@ public class BacktestSession {
                     levels(q.bids()), levels(q.asks()), q.phase()));
         }
         List<OrderView> open = account.working().stream()
-                .map(w -> new OrderView(w.id(), w.symbol(), w.side().name(), w.type(), n(w.price()), w.quantity(), w.remaining()))
+                .map(w -> new OrderView(w.id(), w.symbol(), w.side().name(), w.type(), n(w.price()), n(w.stopPrice()),
+                        w.quantity(), w.remaining()))
                 .toList();
         Map<String, PositionView> positions = new LinkedHashMap<>();
         account.positions().forEach((s, p) -> positions.put(s, new PositionView(p.quantity(), p.available(), round(p.averageCost()))));

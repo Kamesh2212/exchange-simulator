@@ -38,7 +38,10 @@ export const api = {
 
   portfolio: () => call<Portfolio>('/portfolio'),
   orders: () => call<Order[]>('/orders'),
-  placeOrder: (o: { symbol: string; side: string; type: string; quantity: number; price?: number }) =>
+  placeOrder: (o: {
+    symbol: string; side: string; type: string; quantity: number;
+    price?: number; stopPrice?: number; timeInForce?: string;
+  }) =>
     post<Order>('/orders', o),
   cancelOrder: (id: string) => call<Order>(`/orders/${id}`, { method: 'DELETE' }),
 

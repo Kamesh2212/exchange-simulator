@@ -141,12 +141,16 @@ class Trader:
                 return p
         return None
 
-    def order(self, symbol, instrument_id, side, price, qty, order_type="LIMIT"):
+    def order(self, symbol, instrument_id, side, price, qty, order_type="LIMIT", stop=None, tif=None):
         body = {"userId": self.user_id, "portfolioId": self.portfolio_id,
                 "instrumentId": instrument_id, "symbol": symbol,
                 "orderType": order_type, "side": side, "quantity": qty}
         if price is not None:
             body["price"] = price
+        if stop is not None:
+            body["stopPrice"] = stop
+        if tif is not None:
+            body["timeInForce"] = tif
         return with_retry(lambda: call("POST", f"{ORDERS}/api/orders", body), f"{self.name} {side}")
 
 
@@ -361,6 +365,41 @@ def scenario_circuit_breaker(symbol, iid):
           f"at one price: equal volume either way, both 1 from the last trade 205, so the lower (got {bid['executedPrice']})")
 
 
+def scenario_order_types(symbol, iid):
+    print("\n== 10. order types: IOC, FOK and a stop-loss (last trade 204)")
+    seller = Trader("types-seller", shares=10, symbol=symbol, instrument_id=iid, cost=100)
+    buyer = Trader("types-buyer", cash=20000)
+
+    # IOC: 3 offered, 5 wanted -> 3 fill, the other 2 are cancelled straight away
+    seller.order(symbol, iid, "SELL", 204, 3)
+    _, ioc = buyer.order(symbol, iid, "BUY", 204, 5, tif="IOC")
+    ioc = wait_status(ioc["id"], {"CANCELLED", "FILLED", "FAILED"})
+    check(ioc["status"] == "CANCELLED" and num(ioc["filledQuantity"]) == 3 and ioc["timeInForce"] == "IOC",
+          f"IOC filled what it could (3 of 5) and cancelled the rest ({ioc['status']}, {ioc['filledQuantity']})")
+
+    # FOK: only 2 offered, 5 wanted -> nothing trades
+    seller.order(symbol, iid, "SELL", 204.5, 2)
+    _, fok = buyer.order(symbol, iid, "BUY", 205, 5, tif="FOK")
+    fok = wait_status(fok["id"], {"CANCELLED", "FILLED", "FAILED"})
+    check(fok["status"] == "FAILED" and num(fok["filledQuantity"]) == 0 and "FOK" in (fok.get("failureReason") or ""),
+          f"FOK that can't fill completely trades nothing: {fok.get('failureReason')}")
+
+    # stop-loss: a holder's SELL STOP at 202 waits hidden, then sells at market when 202 trades
+    holder = Trader("stop-holder", shares=5, symbol=symbol, instrument_id=iid, cost=150)
+    _, stop = holder.order(symbol, iid, "SELL", None, 5, order_type="STOP", stop=202)
+    time.sleep(1)
+    check(get_order(stop["id"])["status"] == "EXECUTING", "stop-loss is waiting for its trigger")
+    check(holder.position(symbol)["reservedQuantity"] == 5, "its shares are reserved meanwhile")
+
+    buyer.order(symbol, iid, "BUY", 201, 10)                 # where the stop will sell
+    seller.order(symbol, iid, "SELL", 202, 1)
+    buyer.order(symbol, iid, "BUY", 202, 1)                  # a trade at 202 sets it off
+    stop = wait_status(stop["id"], {"FILLED", "CANCELLED", "FAILED"})
+    check(stop["status"] == "FILLED" and num(stop["executedPrice"]) == 201,
+          f"stop fired as a MARKET sell into the 201 bid ({stop['status']} @ {stop['executedPrice']})")
+    check(holder.position(symbol) is None, "the stop-loss closed the position")
+
+
 SIMULATOR = "http://localhost:8090"
 
 
@@ -430,6 +469,7 @@ def main():
     scenario_market_remainder(symbol, iid)
     scenario_market_rules(symbol, iid)      # last trade is now 195
     scenario_circuit_breaker(symbol, iid)
+    scenario_order_types(symbol, iid)       # after the reopening auction at 204
     if simulator_running():
         scenario_trade_live_market()
     else:

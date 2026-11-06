@@ -74,6 +74,7 @@ class Order:
     id: Optional[str] = None
     remaining: Optional[float] = None
     rejected: Optional[str] = None
+    stop: Optional[float] = None    # STOP / STOP_LIMIT: the trade price that sets it off
 
 
 class Context:
@@ -121,12 +122,22 @@ class Context:
 
     # ---------------------------------------------------------------- acting
 
-    def buy(self, symbol: str, quantity: float, price: Optional[float] = None, ioc: bool = False) -> Order:
-        """Buy at market (no price), or with a limit price. ``ioc=True``: fill now or cancel the rest."""
-        return self._order("BUY", symbol, quantity, price, ioc)
+    def buy(self, symbol: str, quantity: float, price: Optional[float] = None, ioc: bool = False,
+            fok: bool = False, stop: Optional[float] = None) -> Order:
+        """
+        Buy at market (no price), or with a limit price.
 
-    def sell(self, symbol: str, quantity: float, price: Optional[float] = None, ioc: bool = False) -> Order:
-        return self._order("SELL", symbol, quantity, price, ioc)
+        - ``ioc=True``: fill what you can now, cancel the rest (needs a price)
+        - ``fok=True``: fill all of it now, or none of it (needs a price)
+        - ``stop=...``: wait until a trade at or above ``stop``, then buy at market
+          (or, with a ``price``, place a limit order at it) — e.g. to buy a breakout
+        """
+        return self._order("BUY", symbol, quantity, price, ioc, fok, stop)
+
+    def sell(self, symbol: str, quantity: float, price: Optional[float] = None, ioc: bool = False,
+             fok: bool = False, stop: Optional[float] = None) -> Order:
+        """Like :meth:`buy`. ``stop=...`` waits for a trade at or below it: a stop-loss."""
+        return self._order("SELL", symbol, quantity, price, ioc, fok, stop)
 
     def cancel(self, order: "Order | str") -> None:
         order_id = order.id if isinstance(order, Order) else order
@@ -143,12 +154,19 @@ class Context:
 
     # ---------------------------------------------------------------- runner side
 
-    def _order(self, side: str, symbol: str, quantity: float, price: Optional[float], ioc: bool) -> Order:
-        if price is None:
+    def _order(self, side: str, symbol: str, quantity: float, price: Optional[float], ioc: bool,
+               fok: bool = False, stop: Optional[float] = None) -> Order:
+        if stop is not None:
+            if ioc or fok:
+                raise ValueError("ioc / fok can't be combined with stop")
+            otype = "STOP" if price is None else "STOP_LIMIT"
+        elif price is None:
+            if ioc or fok:
+                raise ValueError("ioc / fok orders need a price")
             otype = "MARKET"
         else:
-            otype = "IOC" if ioc else "LIMIT"
-        order = Order(symbol=symbol, side=side, type=otype, quantity=float(int(quantity)), price=price)
+            otype = "IOC" if ioc else "FOK" if fok else "LIMIT"
+        order = Order(symbol=symbol, side=side, type=otype, quantity=float(int(quantity)), price=price, stop=stop)
         self._pending.append(order)
         return order
 

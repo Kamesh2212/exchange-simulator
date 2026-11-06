@@ -14,25 +14,44 @@ export function validateCredentials(body) {
   return { value: { username, usernameKey: username.toLowerCase(), password } };
 }
 
+const ORDER_TYPES = ['MARKET', 'LIMIT', 'STOP', 'STOP_LIMIT'];
+const TIME_IN_FORCE = ['GTC', 'IOC', 'FOK'];
+const optionalNumber = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
+const pennies = (v) => Math.round(v * 100) / 100;
+
 export function validateOrder(body) {
   const symbol = typeof body?.symbol === 'string' ? body.symbol.trim().toUpperCase() : '';
   const side = body?.side;
   const type = body?.type;
   const quantity = Number(body?.quantity);
-  const price = body?.price === undefined || body?.price === null || body?.price === '' ? null : Number(body.price);
+  const price = optionalNumber(body?.price);
+  const stopPrice = optionalNumber(body?.stopPrice);
+  const timeInForce = body?.timeInForce ?? 'GTC';
+  const hasLimit = type === 'LIMIT' || type === 'STOP_LIMIT';
+  const hasStop = type === 'STOP' || type === 'STOP_LIMIT';
 
   if (!/^[A-Z0-9.]{1,12}$/.test(symbol)) return { error: 'Invalid symbol' };
   if (side !== 'BUY' && side !== 'SELL') return { error: 'Side must be BUY or SELL' };
-  if (type !== 'MARKET' && type !== 'LIMIT') return { error: 'Type must be MARKET or LIMIT' };
+  if (!ORDER_TYPES.includes(type)) return { error: 'Type must be MARKET, LIMIT, STOP or STOP_LIMIT' };
   if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isInteger(quantity)) {
     return { error: 'Quantity must be a whole number greater than zero' };
   }
   if (quantity > 1_000_000) return { error: 'Quantity too large' };
-  if (type === 'LIMIT' && (!Number.isFinite(price) || price <= 0)) {
-    return { error: 'LIMIT orders need a price greater than zero' };
+  if (hasLimit && (!Number.isFinite(price) || price <= 0)) {
+    return { error: `${type} orders need a price greater than zero` };
   }
+  if (hasStop && (!Number.isFinite(stopPrice) || stopPrice <= 0)) {
+    return { error: `${type} orders need a stopPrice greater than zero` };
+  }
+  if (!TIME_IN_FORCE.includes(timeInForce)) return { error: 'timeInForce must be GTC, IOC or FOK' };
+  if (timeInForce !== 'GTC' && type !== 'LIMIT') return { error: `${timeInForce} applies to LIMIT orders only` };
   return {
-    value: { symbol, side, type, quantity, price: type === 'LIMIT' ? Math.round(price * 100) / 100 : null },
+    value: {
+      symbol, side, type, quantity,
+      price: hasLimit ? pennies(price) : null,
+      stopPrice: hasStop ? pennies(stopPrice) : null,
+      timeInForce,
+    },
   };
 }
 

@@ -85,7 +85,9 @@ export function apiRouter(hub) {
       side: value.side,
       orderType: value.type,
       quantity: value.quantity,
+      timeInForce: value.timeInForce,
       ...(value.price !== null ? { price: value.price } : {}),
+      ...(value.stopPrice !== null ? { stopPrice: value.stopPrice } : {}),
     });
     res.status(201).json(order);
   }));

@@ -76,7 +76,7 @@ export function Trade() {
           <OrderBook book={book} onPick={setPicked} />
         </Panel>
         <Panel title="Place order">
-          <OrderTicket symbol={symbol} book={book} portfolio={portfolio} pickedPrice={picked} onPlaced={refreshAccount} />
+          <OrderTicket symbol={symbol} book={book} portfolio={portfolio} pickedPrice={picked} lastPrice={last} onPlaced={refreshAccount} />
         </Panel>
       </div>
 

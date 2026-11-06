@@ -62,4 +62,12 @@ public class MatchResult {
     public OrderStatus getFinalStatus() { return finalStatus; }
     public String getRejectReason() { return rejectReason; }
     public boolean isRemainderCancelled() { return remainderCancelled; }
+
+    // stop orders this order's trades triggered, each processed as its own order (in firing order)
+    private final List<MatchResult> triggered = new java.util.ArrayList<>();
+
+    /** Results of STOP / STOP_LIMIT orders that fired because of this order's trades. */
+    public List<MatchResult> getTriggered() { return triggered; }
+
+    public void addTriggered(List<MatchResult> results) { triggered.addAll(results); }
 }

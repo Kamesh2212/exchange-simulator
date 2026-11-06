@@ -10,9 +10,32 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 
 ## [Unreleased]
 
-Planned (Phase 4, then v1.0.0):
-- **0.8.0** — Phase 4c: STOP / STOP_LIMIT orders, IOC / FOK in the REST API and web app, deeper book at startup.
+Planned:
 - **1.0.0** — release: README screenshots, licence, release notes.
+
+## [0.8.0] — 2026-11-06 — Phase 4c: stop orders and time in force
+### Added
+- **STOP and STOP_LIMIT orders** in the matching engine: hidden until a trade reaches the stop
+  price (BUY at or above, SELL at or below), then processed as MARKET / LIMIT; fire oldest first
+  and cascade; wait through auctions and halts; price band checked when they fire; cancellable.
+- FIX `OrdType` 3 / 4 with `StopPx` (tag 99); fired stops are reported to the broker that placed them.
+- **IOC and FOK** for LIMIT orders end to end: order-service (`timeInForce`, FIX tag 59), web
+  gateway, web app and SDK live trading (which used to send IOC as plain LIMIT).
+- order-service: `stopPrice` and `timeInForce` on orders (Flyway `V4__stop_orders_and_time_in_force`);
+  a STOP buy reserves against the higher of its stop and the current price, + 10%.
+- Backtests: types FOK, STOP, STOP_LIMIT with `stopPrice`; open orders show it.
+- SDK: `buy/sell(..., fok=True)` and `stop=...`; `Order.stop`.
+- Web app: order ticket with Market / Limit / Stop / Stop limit, time in force for limits, a
+  warning when a stop would fire at once; order tables show stop prices and IOC / FOK.
+- Deeper simulated market: each market maker also quotes a second, larger order 3-6 ticks behind
+  its best quote, and may hold up to 600 shares (was 400). Measured over a minute: about 470
+  shares per side in the top five levels (was about 200); prices still within 0.2% of fair value.
+
+### Fixed
+- A rejected FOK order never reached order-service and stayed "Working": its reason contained a
+  non-ASCII dash, which breaks the FIX checksum, so the report was dropped (and the session then
+  logged resend errors). The reason is plain ASCII now, and every FIX text the exchange sends is
+  reduced to ASCII.
 
 ## [0.7.0] — 2026-11-06 — Phase 4b: auctions and circuit breakers
 ### Added

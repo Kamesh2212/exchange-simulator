@@ -149,4 +149,27 @@ public class OrderBook {
 
     public ArrayDeque<PricePoint> recentPrices() {
         return recentPrices;
+    }
+
+    // ------------------------------------------------------------------ stop orders
+
+    // STOP / STOP_LIMIT orders waiting for their trigger, in arrival order; not part of the
+    // visible book (nobody can trade against them until they fire)
+    private final LinkedHashMap<String, tradeexchange.exchangeservice.domain.Order> stops = new LinkedHashMap<>();
+
+    public void addStop(tradeexchange.exchangeservice.domain.Order order) {
+        stops.put(order.getOrderId(), order);
+    }
+
+    public tradeexchange.exchangeservice.domain.Order removeStop(String orderId) {
+        return stops.remove(orderId);
+    }
+
+    public boolean hasStop(String orderId) {
+        return stops.containsKey(orderId);
+    }
+
+    /** Waiting stop orders, oldest first. */
+    public Collection<tradeexchange.exchangeservice.domain.Order> stops() {
+        return stops.values();
     }}

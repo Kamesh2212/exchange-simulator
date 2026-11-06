@@ -69,6 +69,9 @@ public class FixOrderGateway implements Application {
         if (msg.isSetField(Price.FIELD)) {
             request.setPrice(BigDecimal.valueOf(msg.getDouble(Price.FIELD)));
         }
+        if (msg.isSetField(StopPx.FIELD)) {
+            request.setStopPrice(BigDecimal.valueOf(msg.getDouble(StopPx.FIELD)));
+        }
 
         request.setQuantity(BigDecimal.valueOf(msg.getDouble(OrderQty.FIELD)));
 
@@ -103,9 +106,11 @@ public class FixOrderGateway implements Application {
 
     private OrderType mapOrderType(char type) {
         return switch (type) {
-            case OrdType.MARKET -> OrderType.MARKET;
-            case OrdType.LIMIT  -> OrderType.LIMIT;
-            default             -> OrderType.LIMIT;
+            case OrdType.MARKET     -> OrderType.MARKET;
+            case OrdType.LIMIT      -> OrderType.LIMIT;
+            case OrdType.STOP_STOP_LOSS -> OrderType.STOP;     // '3': becomes MARKET when triggered
+            case OrdType.STOP_LIMIT -> OrderType.STOP_LIMIT;   // '4': becomes LIMIT when triggered
+            default                 -> OrderType.LIMIT;
         };
     }
 

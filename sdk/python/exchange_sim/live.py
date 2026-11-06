@@ -20,7 +20,6 @@ def run_live(strategy: Strategy, username: str, password: str, duration: float =
              sleep=time.sleep, clock=time.monotonic) -> Context:
     """
     Trade ``strategy`` live for ``duration`` seconds, calling on_tick every ``interval`` seconds.
-    IOC orders aren't available on the live API, so ``ioc=True`` orders are sent as LIMIT.
     """
     http = http or Http(url)
     http.post("/api/auth/login", {"username": username, "password": password})
@@ -48,14 +47,24 @@ def run_live(strategy: Strategy, username: str, password: str, duration: float =
     return ctx
 
 
+def _live_order(o) -> Dict[str, Any]:
+    """The web API's shape: IOC / FOK are a time in force on a LIMIT order."""
+    tif = o.type if o.type in ("IOC", "FOK") else None
+    body: Dict[str, Any] = {"symbol": o.symbol, "side": o.side,
+                            "type": "LIMIT" if tif else o.type, "quantity": int(o.quantity)}
+    if tif:
+        body["timeInForce"] = tif
+    if o.price is not None:
+        body["price"] = o.price
+    if o.stop is not None:
+        body["stopPrice"] = o.stop
+    return body
+
+
 def _send(http: Http, ctx: Context) -> None:
     orders, cancels = ctx._take_actions()
     for o in orders:
-        body: Dict[str, Any] = {"symbol": o.symbol, "side": o.side,
-                                "type": "MARKET" if o.type == "MARKET" else "LIMIT",
-                                "quantity": int(o.quantity)}
-        if o.price is not None:
-            body["price"] = o.price
+        body = _live_order(o)
         try:
             o.id = http.post("/api/orders", body)["id"]
         except ApiError as e:
