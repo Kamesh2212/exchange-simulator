@@ -1,7 +1,8 @@
 {
   "name": "exchange-web-server",
-  "version": "0.8.0",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Express gateway for the exchange simulator UI: accounts, REST proxy to the Java services, live market data over WebSocket",
   "type": "module",
   "main": "src/index.js",
