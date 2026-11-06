@@ -68,6 +68,9 @@ public class MatchingEngine {
         long now = clock.getAsLong();
         start(book, now);
 
+        if (isStop(order)) {
+            return acceptStop(order, book, now);
+        }
         String reason = rules.rejectReason(order, book.getLastTradePrice());
         if (reason != null) {
             return MatchResult.rejected(order, reason);
@@ -76,6 +79,14 @@ public class MatchingEngine {
             return collect(order, book, now);
         }
 
+        MatchResult result = matchContinuous(order, book, now);
+        if (result.hasTraded()) {
+            result.addTriggered(fireStops(book, result.getTrades(), now));
+        }
+        return result;
+    }
+
+    private MatchResult matchContinuous(Order order, OrderBook book, long now) {
         MatchResult result = switch (effectiveType(order)) {
             case LIMIT -> processLimit(order, book);
             case MARKET -> processMarket(order, book);
@@ -87,6 +98,103 @@ public class MatchingEngine {
             checkCircuitBreaker(book, result.getTrades(), now);
         }
         return result;
+    }
+
+    // ------------------------------------------------------------------ stop orders
+
+    private static boolean isStop(Order order) {
+        return order.getType() == OrderType.STOP || order.getType() == OrderType.STOP_LIMIT;
+    }
+
+    /**
+     * A STOP / STOP_LIMIT order waits, hidden, until a trade reaches its stop price (a BUY stop
+     * at or above it, a SELL stop at or below), then is processed as a MARKET / LIMIT order.
+     * If the market is already past the stop when it arrives, it fires at once.
+     */
+    private MatchResult acceptStop(Order order, OrderBook book, long now) {
+        BigDecimal stop = order.getStopPrice();
+        if (stop == null || stop.signum() <= 0) {
+            return MatchResult.rejected(order, order.getType() + " orders need a stop price greater than zero");
+        }
+        if (rules.tickSize() != null && stop.remainder(rules.tickSize()).signum() != 0) {
+            return MatchResult.rejected(order, "Stop price " + stop.stripTrailingZeros().toPlainString()
+                    + " is not a multiple of the tick size " + rules.tickSize().stripTrailingZeros().toPlainString());
+        }
+        if (order.getType() == OrderType.STOP_LIMIT && order.getPrice() == null) {
+            return MatchResult.rejected(order, "STOP_LIMIT orders need a limit price");
+        }
+        if (order.getType() == OrderType.STOP) {
+            order.setPrice(null);   // becomes a MARKET order
+        }
+        // quantity, lot and tick now; the price band is checked when it fires, against the price then
+        String reason = rules.rejectReason(order, null);
+        if (reason != null) {
+            return MatchResult.rejected(order, reason);
+        }
+
+        BigDecimal last = book.getLastTradePrice();
+        if (!book.getPhase().isAuction() && last != null && triggers(order, last, last)) {
+            MatchResult result = fire(order, book, now);
+            if (result.hasTraded()) result.addTriggered(fireStops(book, result.getTrades(), now));
+            return result;
+        }
+        book.addStop(order);
+        return MatchResult.accepted(order, new ArrayList<>());
+    }
+
+    private static boolean triggers(Order stop, BigDecimal low, BigDecimal high) {
+        return stop.getSide() == OrderSide.BUY
+                ? high.compareTo(stop.getStopPrice()) >= 0
+                : low.compareTo(stop.getStopPrice()) <= 0;
+    }
+
+    /** The stop order as the MARKET / LIMIT order it becomes when triggered, then matched. */
+    private MatchResult fire(Order stop, OrderBook book, long now) {
+        Order live = new Order();
+        live.setOrderId(stop.getOrderId());
+        live.setClientId(stop.getClientId());
+        live.setInstrumentId(stop.getInstrumentId());
+        live.setSide(stop.getSide());
+        live.setType(stop.getType() == OrderType.STOP ? OrderType.MARKET : OrderType.LIMIT);
+        live.setTimeInForce(stop.getTimeInForce());
+        live.setPrice(stop.getType() == OrderType.STOP ? null : stop.getPrice());
+        live.setStopPrice(stop.getStopPrice());
+        live.setQuantity(stop.getQuantity());
+        live.setRemainingQty(stop.getRemainingQty());
+        live.setSequenceNumber(stop.getSequenceNumber());
+        live.setReceivedAt(stop.getReceivedAt());
+
+        String reason = rules.rejectReason(live, book.getLastTradePrice());
+        return reason != null ? MatchResult.rejected(live, reason) : matchContinuous(live, book, now);
+    }
+
+    /**
+     * Fires every waiting stop the prices in {@code trades} reached, oldest first; their own trades
+     * can reach more stops (a cascade). Stops stay put while the instrument is halted.
+     */
+    private List<MatchResult> fireStops(OrderBook book, List<Trade> trades, long now) {
+        List<MatchResult> fired = new ArrayList<>();
+        if (book.stops().isEmpty() || trades.isEmpty()) return fired;
+        BigDecimal low = null, high = null;
+        for (Trade t : trades) {
+            low = low == null || t.getExecutionPrice().compareTo(low) < 0 ? t.getExecutionPrice() : low;
+            high = high == null || t.getExecutionPrice().compareTo(high) > 0 ? t.getExecutionPrice() : high;
+        }
+        while (!book.getPhase().isAuction()) {
+            Order next = null;
+            for (Order s : book.stops()) {
+                if (triggers(s, low, high)) { next = s; break; }
+            }
+            if (next == null) break;
+            book.removeStop(next.getOrderId());
+            MatchResult r = fire(next, book, now);
+            fired.add(r);
+            for (Trade t : r.getTrades()) {
+                if (t.getExecutionPrice().compareTo(low) < 0) low = t.getExecutionPrice();
+                if (t.getExecutionPrice().compareTo(high) > 0) high = t.getExecutionPrice();
+            }
+        }
+        return fired;
     }
 
     // ------------------------------------------------------------------ phases and auctions
@@ -209,8 +317,10 @@ public class MatchingEngine {
         book.setPhase(TradingPhase.CONTINUOUS, 0, null);
         book.recentPrices().clear();
         if (u != null) book.recentPrices().addLast(new OrderBook.PricePoint(now, u.price()));
+        // the reopening price can set off stops that waited through the auction
+        List<MatchResult> triggered = fireStops(book, trades, now);
         return new AuctionResult(book.getInstrumentId(), ended,
-                u == null ? null : u.price(), u == null ? BigDecimal.ZERO : u.volume(), trades);
+                u == null ? null : u.price(), u == null ? BigDecimal.ZERO : u.volume(), trades, triggered);
     }
 
     // FIX carries IOC/FOK as TimeInForce (tag 59) on a LIMIT/MARKET order, while the engine
@@ -294,7 +404,7 @@ public class MatchingEngine {
         BigDecimal limit = priceLimit(order, book);
         // check if full quantity can be filled BEFORE touching the book
         if (!canFullyFill(order, limit, book)) {
-            return MatchResult.rejected(order, "Cannot fully fill — FOK rejected");
+            return MatchResult.rejected(order, "FOK order cannot be filled completely: rejected, nothing traded");
         }
 
         List<Trade> trades = new ArrayList<>();
@@ -404,6 +514,9 @@ public class MatchingEngine {
     public java.util.Optional<OrderBookEntry> cancel(String orderId, String instrumentId) {
         OrderBook book = orderBookManager.get(instrumentId);
         if (book == null) return java.util.Optional.empty();
-        return java.util.Optional.ofNullable(book.cancelOrder(orderId));
+        OrderBookEntry resting = book.cancelOrder(orderId);
+        if (resting != null) return java.util.Optional.of(resting);
+        Order stop = book.removeStop(orderId);   // a stop order still waiting for its trigger
+        return stop == null ? java.util.Optional.empty() : java.util.Optional.of(new OrderBookEntry(stop));
     }
 }
