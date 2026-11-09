@@ -3,3 +3,6 @@
 	encode gzip
 	reverse_proxy web:3000
 }
+
+# Other sites hosted on this server
+import /etc/caddy/extra/*.caddy
