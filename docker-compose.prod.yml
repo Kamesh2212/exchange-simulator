@@ -43,6 +43,7 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env (your domain name)}
     volumes:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDY_EXTRA_DIR:-./infra/caddy/extra}:/etc/caddy/extra:ro   # other sites on this server
       - caddy_data:/data        # HTTPS certificates: keep across restarts
       - caddy_config:/config
     depends_on:
