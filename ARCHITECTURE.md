@@ -257,6 +257,8 @@ Hibernate used to add them and adding an enum value then broke every write of it
   every port is published on `127.0.0.1` only. `WEB_BIND=0.0.0.0` exposes the web app alone.
 - The gateway acts only on the signed-in user's own account and backtests.
 - Actuator endpoints are limited to `health` and `info`; unknown URLs return 404.
+- On a public server, `docker-compose.prod.yml` adds Caddy for HTTPS as the only thing reachable
+  from the internet ([docs/DEPLOY.md](docs/DEPLOY.md)).
 - Credentials come from environment variables (`${ENV:default}` placeholders in the config
   repo); `.env` is git-ignored, and CI fails if known secret patterns are committed.
 

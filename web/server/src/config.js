@@ -11,6 +11,8 @@ export const config = {
   // no shared default: without JWT_SECRET each start gets a random secret (sign-ins reset on restart)
   jwtSecret: env.JWT_SECRET?.trim() || crypto.randomBytes(32).toString('hex'),
   cookieSecure: env.COOKIE_SECURE === 'true',
+  // how many reverse proxies sit in front of the gateway (0 = none: never trust X-Forwarded-For)
+  trustProxyHops: Number(env.TRUST_PROXY_HOPS ?? 0),
   startingCash: Number(env.STARTING_CASH ?? 100000),
   clientDist: env.CLIENT_DIST ?? fileURLToPath(new URL('../../client/dist', import.meta.url)),
   services: {

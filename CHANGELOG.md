@@ -10,6 +10,11 @@ The current version is in [`VERSION`](VERSION); each release is a git tag `vX.Y.
 
 ## [Unreleased]
 
+### Added
+- `docker-compose.prod.yml`, a Caddy config and docs/DEPLOY.md for running on a public server
+  with HTTPS, required secrets and restart after a crash or reboot.
+- `TRUST_PROXY_HOPS` on the web gateway, so rate limits see each visitor behind a proxy (off by default).
+
 ### Changed
 - Documentation split: README.md (what it does, quick start, using the app, known limitations),
   ARCHITECTURE.md (services, flows, engine, settlement, simulator, backtests, security),

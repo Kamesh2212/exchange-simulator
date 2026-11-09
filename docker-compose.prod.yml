@@ -1,0 +1,53 @@
+# Production overlay for a public server. Use it on top of docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Adds HTTPS (Caddy is the only thing reachable from the internet), restarts everything after a
+# crash or reboot, and refuses to start without real secrets. Step by step: docs/DEPLOY.md.
+
+x-always-on: &always-on
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *always-on
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+  redis: *always-on
+  kafka: *always-on
+  mongo: *always-on
+  config-service: *always-on
+  eureka-service: *always-on
+  instrument-service: *always-on
+  exchange-service: *always-on
+  market-data-service: *always-on
+  portfolio-service: *always-on
+  order-service: *always-on
+  market-simulator: *always-on
+
+  web:
+    <<: *always-on
+    environment:
+      JWT_SECRET: ${WEB_JWT_SECRET:?set WEB_JWT_SECRET in .env (32+ random characters)}
+      COOKIE_SECURE: "true"     # session cookie only over HTTPS
+      TRUST_PROXY_HOPS: "1"     # Caddy: lets rate limits see each visitor's address
+
+  caddy:
+    <<: *always-on
+    image: caddy:2-alpine
+    container_name: caddy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env (your domain name)}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # HTTPS certificates: keep across restarts
+      - caddy_config:/config
+    depends_on:
+      web: { condition: service_healthy }
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -143,6 +143,7 @@ must never be exposed to a network — see [Security model](ARCHITECTURE.md#secu
 |---|---|
 | [docs/TRADING.md](docs/TRADING.md) | order types, fees, rules, auctions and halts, your account, backtest metrics |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | services, how orders and prices flow, the matching engine, settlement, the simulated market, backtests, web app, data stores, security |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | running it on a public server with HTTPS |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | setting up, tests, making changes, versioning, code ground rules |
 | [sdk/python/README.md](sdk/python/README.md) | the Python strategy SDK |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each version |

@@ -17,7 +17,7 @@ async function main() {
       Candle.updateOne({ symbol: c.symbol, interval: c.interval, time: c.time }, { $set: c }, { upsert: true }),
   });
 
-  const app = createApp({ hub, clientDist: config.clientDist });
+  const app = createApp({ hub, clientDist: config.clientDist, trustProxyHops: config.trustProxyHops });
   const server = http.createServer(app);
 
   // live market data: one socket per browser tab, subscriptions per symbol
