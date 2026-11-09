@@ -9,9 +9,11 @@ import { backtestsRouter } from './backtests.js';
 import { UpstreamError } from './upstream.js';
 import { rateLimit } from './rateLimit.js';
 
-export function createApp({ hub, clientDist, backtestSim }) {
+export function createApp({ hub, clientDist, backtestSim, trustProxyHops = 0 }) {
   const app = express();
   app.disable('x-powered-by');
+  // behind a reverse proxy, req.ip must be the visitor's address or every visitor shares one rate limit
+  if (trustProxyHops > 0) app.set('trust proxy', trustProxyHops);
   app.use(express.json({ limit: '32kb' }));
   app.use(cookieParser());
 
